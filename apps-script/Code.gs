@@ -14,7 +14,8 @@ const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS',
 const TABS_ADMIN = ['GASTOS'];
 
 // ───────────────────────── utilidades ─────────────────────────
-function ss_() { return SpreadsheetApp.getActive(); }
+const SHEET_ID = '1QmNBStr5MAYouhojG_NPicB9I18gQIjTt62tazbFx2M';
+function ss_() { return SpreadsheetApp.getActive() || SpreadsheetApp.openById(SHEET_ID); }
 function sh_(n) { const s = ss_().getSheetByName(n); if (!s) throw new Error('Falta la pestaña ' + n); return s; }
 function props_() { return PropertiesService.getScriptProperties(); }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
