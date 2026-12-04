@@ -172,7 +172,7 @@ function go(v, title) { S.view = v; S.title = title; render(); window.scrollTo(0
 function vLogin() {
   return `<div class="login"><h2 style="font-size:22px">UVTRAP TEAM</h2><p class="mu">Ingresá con tu usuario y clave</p>
   <label>Usuario</label><select id="lu">${['Dany','Manuel','Miguel','Jazmín','Julio'].map(u=>`<option>${u}</option>`).join('')}</select>
-  <label>Clave</label><input id="lp" type="password" inputmode="numeric" autocomplete="off" placeholder="Tu clave (o el código de alta)">
+  <label>Clave</label><input id="lp" type="password" autocomplete="off" placeholder="Tu clave (o el código de alta)">
   <div id="le" class="err"></div><br><button class="btn" id="lb" style="width:100%">Entrar</button></div>`;
 }
 function wLogin() {
