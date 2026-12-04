@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>UVTRAP TEAM</title>
+<style>
+:root{--bg:#f4f6f3;--card:#fff;--tx:#1b241f;--mu:#66736b;--bd:#dfe5e0;--ac:#0f6e56;--acl:#e1f5ee;--wa:#b5651d;--wal:#fcefdc;--er:#b3261e;--erl:#fde8e6;--ok:#2e7d32;--okl:#e7f4e8;--r:12px}
+@media(prefers-color-scheme:dark){:root{--bg:#121714;--card:#1b221e;--tx:#e8efe9;--mu:#9aa8a0;--bd:#2c3631;--ac:#5dcaa5;--acl:#173a2f;--wa:#f2a64a;--wal:#3a2b17;--er:#f28b82;--erl:#3d1f1d;--ok:#81c784;--okl:#1d3320}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);font-size:15px;line-height:1.45;padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:5;background:var(--ac);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;font-weight:600;flex:1}
+header .u{font-size:12px;opacity:.9}
+main{max-width:860px;margin:0 auto;padding:12px}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--card);border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:8px 2px 7px;font-size:11px;color:var(--mu);display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button.on{color:var(--ac);font-weight:600}
+nav button span{font-size:19px;line-height:1}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:14px;margin-bottom:12px}
+h2{font-size:17px;font-weight:600;margin:4px 0 10px}
+h3{font-size:15px;font-weight:600;margin-bottom:8px}
+.mu{color:var(--mu);font-size:13px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+.btn{border:0;border-radius:10px;padding:10px 14px;font-weight:600;background:var(--ac);color:#fff;cursor:pointer}
+.btn.s{background:var(--acl);color:var(--ac)}
+.btn.g{background:transparent;border:1px solid var(--bd);color:var(--tx)}
+.btn.d{background:var(--erl);color:var(--er)}
+.btn.sm{padding:6px 10px;font-size:13px}
+.btn:disabled{opacity:.5}
+label{display:block;font-size:12px;color:var(--mu);margin:8px 0 3px}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--bd);border-radius:10px;background:var(--bg)}
+textarea{min-height:60px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.kpi{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:12px}
+.kpi b{display:block;font-size:22px}
+.kpi.w{background:var(--wal);border-color:transparent}.kpi.e{background:var(--erl);border-color:transparent}.kpi.o{background:var(--okl);border-color:transparent}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--acl);color:var(--ac)}
+.tag.w{background:var(--wal);color:var(--wa)}.tag.e{background:var(--erl);color:var(--er)}.tag.o{background:var(--okl);color:var(--ok)}
+.list>div{padding:10px 0;border-top:1px solid var(--bd)}.list>div:first-child{border-top:0}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--bd);vertical-align:top}
+th{color:var(--mu);font-weight:600;font-size:12px}
+td.n,th.n{text-align:right;white-space:nowrap}
+.tw{overflow-x:auto}
+.bar{height:8px;background:var(--bd);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
+.tabs{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto}
+.tabs button{border:1px solid var(--bd);background:var(--card);border-radius:99px;padding:6px 12px;font-size:13px;white-space:nowrap}
+.tabs button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;max-width:90%}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:15;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--card);width:100%;max-width:620px;max-height:92vh;overflow-y:auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.login{max-width:360px;margin:12vh auto;padding:0 16px}
+.err{color:var(--er);font-size:13px;margin-top:6px}
+pre{white-space:pre-wrap;font-size:13px;background:var(--bg);padding:12px;border-radius:10px}
+.more a{display:flex;align-items:center;gap:10px;padding:12px 4px;border-top:1px solid var(--bd);color:var(--tx);text-decoration:none}
+.more a:first-child{border-top:0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// ─── Configuración ───
+const API = 'PEGAR_URL_DEL_APPS_SCRIPT';
+const LS = { tok: 'uvt_tok', data: 'uvt_data', yo: 'uvt_yo' };
+
+// ─── Utilidades ───
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = v => { const n = Number(String(v ?? '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+const gs = n => 'Gs ' + Math.round(num(n)).toLocaleString('es-PY');
+const fmt = n => { const v = num(n); return Number.isInteger(v) ? v.toLocaleString('es-PY') : v.toLocaleString('es-PY', { maximumFractionDigits: 2 }); };
+const hoy = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const fD = s => { if (!s) return '—'; const p = String(s).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : s; };
+const dias = (a, b) => a ? Math.round((new Date((b || hoy()) + 'T12:00:00') - new Date(String(a).slice(0, 10) + 'T12:00:00')) / 864e5) : null;
+const ls = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }, del: k => { try { localStorage.removeItem(k); } catch (e) { } } };
+function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
+
+async function api(a, body = {}) {
+  if (API.indexOf('http') !== 0) throw new Error('La app todavía no está conectada a la planilla');
+  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a, t: S.tok, ...body }) });
+  const j = await r.json();
+  if (!j.ok) { if (/Sesión vencida/.test(j.e)) { logout(); } throw new Error(j.e); }
+  return j.d;
+}
+
+// convierte {h, r} en lista de objetos (clave = encabezado)
+function rows(tab) { const t = S.data?.[tab]; if (!t || !t.h) return []; return t.r.map(r => { const o = {}; t.h.forEach((h, i) => o[h] = r[i]); return o; }); }
+function f(o, pre) { const k = Object.keys(o).find(k => k === pre) || Object.keys(o).find(k => k.indexOf(pre) === 0); return k ? o[k] : ''; }
+
+// ─── Estado ───
+const S = { tok: ls.get(LS.tok), yo: ls.get(LS.yo), data: ls.get(LS.data), view: 'inicio', sub: {}, busy: false };
+
+async function refresh(silent) {
+  try {
+    const d = await api('data');
+    S.data = d; S.yo = d.yo; ls.set(LS.data, d); ls.set(LS.yo, d.yo);
+    if (!silent) toast('Datos actualizados');
+    render();
+  } catch (e) { if (!silent) toast(e.message); }
+}
+function logout() { S.tok = null; S.yo = null; ls.del(LS.tok); ls.del(LS.yo); render(); }
+
+// ─── Cálculo de stock ───
+function keyOf(id, name) { return id !== '' && id !== null && id !== undefined && String(id).trim() !== '' ? 'id:' + String(id).trim() : 'n:' + name; }
+function stock() {
+  const P = {}; // key -> {id, nombre, cat, unidad, usar, min, origen, rep, loc:{}, total, entrante}
+  rows('PRODUCTOS').forEach(p => {
+    const k = keyOf(f(p, 'ID Odoo'), f(p, 'Producto'));
+    P[k] = { k, id: f(p, 'ID Odoo'), nombre: f(p, 'Producto'), cat: f(p, 'Categoría'), unidad: f(p, 'Unidad'), usar: f(p, 'Usar'), min: num(f(p, 'Stock mínimo')), origen: f(p, 'Origen'), rep: num(f(p, 'Días reposición')), loc: {}, base: {}, total: 0, entrante: 0 };
+  });
+  const ens = (k, name) => P[k] || (P[k] = { k, id: '', nombre: name, cat: 'Intermedio', unidad: 'Unid.', usar: 'SI', min: 0, loc: {}, base: {}, total: 0, entrante: 0 });
+  // base: último conteo por ubicación
+  rows('CONTEOS').forEach(c => {
+    const k = keyOf(f(c, 'ID Odoo'), f(c, 'Producto')); const p = ens(k, f(c, 'Producto'));
+    const loc = f(c, 'Ubicación') || 'Por asignar'; const fe = String(f(c, 'Fecha')).slice(0, 10);
+    if (!p.base[loc] || p.base[loc].f <= fe) p.base[loc] = { f: fe, q: num(f(c, 'Cantidad contada')) };
+  });
+  Object.values(P).forEach(p => {
+    const pa = p.base['Por asignar'];
+    if (pa && Object.keys(p.base).some(l => l !== 'Por asignar' && p.base[l].f > pa.f)) delete p.base['Por asignar'];
+    Object.keys(p.base).forEach(l => p.loc[l] = p.base[l].q);
+    p.f0 = pa ? pa.f : '';
+  });
+  const apply = (p, loc, q, fe) => {
+    const bf = p.base[loc] ? p.base[loc].f : (p.f0 || '');
+    if (fe <= bf) return;
+    p.loc[loc] = (p.loc[loc] || 0) + q;
+  };
+  rows('MOVIMIENTOS').forEach(m => {
+    const k = keyOf(f(m, 'ID Odoo'), f(m, 'Producto')); const p = ens(k, f(m, 'Producto'));
+    const q = num(f(m, 'Cantidad')); const t = f(m, 'Tipo'); const fe = String(f(m, 'Fecha')).slice(0, 10);
+    const de = f(m, 'Desde'), ha = f(m, 'Hacia');
+    if (t === 'Entrada' || t === 'Producción' || t === 'Ajuste') apply(p, ha || 'Depósito', q, fe);
+    else if (t === 'Salida' || t === 'Consumo taller') apply(p, de || 'Depósito', -q, fe);
+    else if (t === 'Traspaso') { apply(p, de, -q, fe); apply(p, ha, q, fe); }
+  });
+  rows('IMPORTACIONES').forEach(i => {
+    if (/^Recibido/i.test(f(i, 'Estado'))) return;
+    const id = f(i, 'ID Odoo'); if (!id) return;
+    const p = P['id:' + id]; if (p) p.entrante += num(f(i, 'Cantidad'));
+  });
+  Object.values(P).forEach(p => { p.total = Object.values(p.loc).reduce((s, v) => s + v, 0); p.falta = p.min > 0 && (p.total + p.entrante) < p.min; });
+  return P;
+}
+
+// ─── Render principal ───
+const VIEWS = { inicio: ['🏠', 'Inicio'], inv: ['📦', 'Inventario'], taller: ['🛠️', 'Taller'], chapas: ['🧱', 'Chapas'], mas: ['☰', 'Más'] };
+function render() {
+  const app = $('#app');
+  if (!S.tok) { app.innerHTML = vLogin(); wLogin(); return; }
+  if (S.yo?.cambiar) { app.innerHTML = vCambiar(); wCambiar(); return; }
+  if (!S.data) { app.innerHTML = '<div class="login"><p class="mu">Cargando datos…</p></div>'; refresh(true); return; }
+  const title = { inicio: 'UVTRAP TEAM', inv: 'Inventario', taller: 'Taller', chapas: 'Chapas ANDIAMO', mas: 'Más' }[S.view] || (S.title || 'UVTRAP TEAM');
+  app.innerHTML = `<header><h1>${esc(title)}</h1><span class="u">${esc(S.yo.u)}</span><button class="btn sm s" id="rf">↻</button></header>
+  <main id="mn">${(V[S.view] || V.inicio)()}</main>
+  <nav>${Object.entries(VIEWS).map(([k, [i, l]]) => `<button data-v="${k}" class="${S.view === k || (k === 'mas' && !VIEWS[S.view]) ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
+  $('#rf').onclick = () => refresh();
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.view = b.dataset.v; render(); window.scrollTo(0, 0); });
+  (W[S.view] || (() => { }))();
+}
+function go(v, title) { S.view = v; S.title = title; render(); window.scrollTo(0, 0); }
+
+// ─── Login ───
+function vLogin() {
+  return `<div class="login"><h2 style="font-size:22px">UVTRAP TEAM</h2><p class="mu">Ingresá con tu usuario y clave</p>
+  <label>Usuario</label><input id="lu" autocomplete="username" placeholder="Ej: Dany">
+  <label>Clave</label><input id="lp" type="password" autocomplete="current-password">
+  <div id="le" class="err"></div><br><button class="btn" id="lb" style="width:100%">Entrar</button></div>`;
+}
+function wLogin() {
+  const go_ = async () => {
+    $('#lb').disabled = true; $('#le').textContent = '';
+    try {
+      const d = await api('login', { u: $('#lu').value.trim(), p: $('#lp').value });
+      S.tok = d.t; S.yo = d; ls.set(LS.tok, d.t); ls.set(LS.yo, d); render();
+    } catch (e) { $('#le').textContent = e.message; $('#lb').disabled = false; }
+  };
+  $('#lb').onclick = go_; $('#lp').onkeydown = e => { if (e.key === 'Enter') go_(); };
+}
+function vCambiar() {
+  return `<div class="login"><h2>Hola ${esc(S.yo.u)}</h2><p class="mu">Elegí tu clave personal (mínimo 6 caracteres).</p>
+  <label>Nueva clave</label><input id="p1" type="password" autocomplete="new-password"><label>Repetir clave</label><input id="p2" type="password" autocomplete="new-password">
+  <div id="pe" class="err"></div><br><button class="btn" id="pb" style="width:100%">Guardar</button></div>`;
+}
+function wCambiar() {
+  $('#pb').onclick = async () => {
+    if ($('#p1').value !== $('#p2').value) { $('#pe').textContent = 'Las claves no coinciden'; return; }
+    try { await api('setPass', { p: $('#p1').value }); S.yo.cambiar = false; ls.set(LS.yo, S.yo); toast('Clave guardada'); render(); } catch (e) { $('#pe').textContent = e.message; }
+  };
+}
+
+// ─── Vistas ───
+const V = {}, W = {};
+
+V.inicio = () => {
+  const P = Object.values(stock());
+  const falt = P.filter(p => p.falta && p.usar !== 'NO');
+  const sem = viernes(hoy());
+  const pend = rows('TALLER_REGISTROS').filter(r => f(r, 'Pagado') !== 'SI');
+  const ped = rows('CHAPAS_PEDIDOS').filter(p => f(p, 'Estado') === 'Activo');
+  const ag = rows('AGENDA').filter(a => String(f(a, 'Fecha')) >= hoy() && f(a, 'Estado') !== 'Hecho').sort((a, b) => String(f(a, 'Fecha') + f(a, 'Hora')).localeCompare(f(b, 'Fecha') + f(b, 'Hora'))).slice(0, 5);
+  const trampas = P.filter(p => p.cat === 'Producto Terminado' && /UV ?15W|UV30/.test(p.nombre));
+  return `<div class="g3" style="margin-bottom:12px">
+    <div class="kpi ${falt.length ? 'e' : 'o'}"><span class="mu">Bajo mínimo</span><b>${falt.length}</b></div>
+    <div class="kpi ${pend.length ? 'w' : ''}"><span class="mu">Pagos taller pend.</span><b>${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div>
+    <div class="kpi"><span class="mu">Pedidos chapas</span><b>${ped.length}</b></div></div>
+  <div class="card"><h3>Trampas terminadas</h3><div class="list">${trampas.map(p => `<div class="row"><span class="sp">${esc(p.nombre)}</span><b>${fmt(p.total)}</b></div>`).join('') || '<p class="mu">Sin datos</p>'}</div></div>
+  <div class="card"><h3>Próximo en la agenda</h3><div class="list">${ag.map(a => `<div><b>${fD(f(a, 'Fecha'))} ${esc(f(a, 'Hora'))}</b> · ${esc(f(a, 'Título'))}</div>`).join('') || '<p class="mu">Nada agendado</p>'}</div></div>
+  ${falt.length ? `<div class="card"><h3>Faltantes</h3><div class="list">${falt.slice(0, 8).map(p => `<div class="row"><span class="sp">${esc(p.nombre)}</span><span class="tag e">${fmt(p.total)} / ${fmt(p.min)}</span></div>`).join('')}</div><br><button class="btn s sm" data-go="inv">Ver inventario</button></div>` : ''}
+  <p class="mu" style="text-align:center">Actualizado ${esc(String(S.data.ts || '').replace('T', ' '))}</p>`;
+};
+W.inicio = () => document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { S.view = b.dataset.go; S.sub.inv = 'falt'; render(); });
+
+// ─── Inventario ───
+V.inv = () => {
+  const t = S.sub.inv || 'stock';
+  const tabs = [['stock', 'Stock'], ['falt', 'Faltantes'], ['mov', 'Movimiento'], ['conteo', 'Conteo'], ['hist', 'Historial']];
+  return `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + (INV[t] || INV.stock)();
+};
+const INV = {};
+INV.stock = () => {
+  const P = Object.values(stock()).filter(p => p.usar !== 'NO');
+  const q = (S.sub.q || '').toLowerCase();
+  const cats = ['Producto Terminado', 'Repuesto', 'Insumo para Fabricacion', 'Intermedio', 'Otro'];
+  const locs = ['Oficina', 'Depósito', 'Taller', 'Por asignar'];
+  return `<input id="q" placeholder="Buscar producto…" value="${esc(S.sub.q || '')}"><br><br>` + cats.map(c => {
+    const L = P.filter(p => (p.cat || 'Otro') === c && (!q || p.nombre.toLowerCase().includes(q))).sort((a, b) => a.nombre.localeCompare(b.nombre));
+    if (!L.length) return '';
+    return `<div class="card"><h3>${esc(c)}</h3><div class="tw"><table><tr><th>Producto</th>${locs.map(l => `<th class="n">${l === 'Por asignar' ? 'S/ubic.' : l}</th>`).join('')}<th class="n">Total</th><th class="n">Mín.</th></tr>
+    ${L.map(p => `<tr><td>${esc(p.nombre)}${p.entrante ? ` <span class="tag">+${fmt(p.entrante)} en camino</span>` : ''}${p.usar === 'REVISAR' ? ' <span class="tag w">revisar</span>' : ''}</td>${locs.map(l => `<td class="n">${p.loc[l] !== undefined ? fmt(p.loc[l]) : ''}</td>`).join('')}<td class="n"><b>${fmt(p.total)}</b></td><td class="n">${p.min ? `<span class="tag ${p.falta ? 'e' : 'o'}">${fmt(p.min)}</span>` : ''}</td></tr>`).join('')}</table></div></div>`;
+  }).join('');
+};
+INV.falt = () => {
+  const P = Object.values(stock()).filter(p => p.falta && p.usar !== 'NO');
+  const sol = rows('SOLICITUDES_COMPRA');
+  return `<div class="card"><p class="mu">Stock + lo que viene en camino, por debajo del mínimo. "Pedir presupuesto" deja la solicitud para que Agente 001 la cree en Odoo.</p></div>` +
+    (P.map(p => {
+      const ya = sol.find(s => String(f(s, 'ID Odoo')) === String(p.id) && f(s, 'Estado') !== 'Recibido' && f(s, 'Estado') !== 'Cancelado');
+      return `<div class="card"><div class="row"><b class="sp">${esc(p.nombre)}</b>${p.origen ? `<span class="tag w">${esc(p.origen)} · ${p.rep} días</span>` : ''}</div>
+      <p class="mu">Stock ${fmt(p.total)} · en camino ${fmt(p.entrante)} · mínimo ${fmt(p.min)} · faltan ${fmt(p.min - p.total - p.entrante)}</p>
+      ${ya ? `<span class="tag">Solicitud ${esc(f(ya, 'Estado'))} · ${fD(f(ya, 'Fecha'))}</span>` : `<br><button class="btn sm" data-sol="${esc(p.k)}">Pedir presupuesto</button>`}</div>`;
+    }).join('') || '<div class="card"><p>✅ Nada por debajo del mínimo.</p></div>');
+};
+INV.mov = () => {
+  const P = Object.values(stock()).filter(p => p.usar !== 'NO').sort((a, b) => a.nombre.localeCompare(b.nombre));
+  return `<div class="card"><h3>Registrar movimiento</h3>
+  <label>Tipo</label><select id="mt"><option>Entrada</option><option>Salida</option><option>Traspaso</option><option>Ajuste</option></select>
+  <label>Producto</label><select id="mp">${P.map(p => `<option value="${esc(p.k)}">${esc(p.nombre)}</option>`).join('')}</select>
+  <div class="g2"><div><label>Desde</label><select id="md"><option></option><option>Oficina</option><option>Depósito</option><option>Taller</option></select></div>
+  <div><label>Hacia</label><select id="mh"><option></option><option>Oficina</option><option>Depósito</option><option>Taller</option></select></div></div>
+  <div class="g2"><div><label>Cantidad</label><input id="mc" type="number" inputmode="decimal"></div><div><label>Fecha</label><input id="mf" type="date" value="${hoy()}"></div></div>
+  <label>Referencia (factura, entrega, pedido)</label><input id="mr"><label>Comentario</label><textarea id="mo"></textarea>
+  <p class="mu">Entrada: usa "Hacia". Salida: usa "Desde". Ajuste: cantidad negativa resta.</p><br><button class="btn" id="mb">Guardar</button></div>`;
+};
+INV.conteo = () => {
+  const loc = S.sub.cloc || 'Depósito';
+  const P = Object.values(stock()).filter(p => p.usar === 'SI').sort((a, b) => (a.cat || '').localeCompare(b.cat || '') || a.nombre.localeCompare(b.nombre));
+  return `<div class="card"><h3>Conteo de ${esc(loc)}</h3><label>Ubicación</label><select id="cl">${['Oficina', 'Depósito', 'Taller'].map(l => `<option ${l === loc ? 'selected' : ''}>${l}</option>`).join('')}</select>
+  <label>Fecha</label><input id="cf" type="date" value="${hoy()}">
+  <p class="mu">Si la cantidad contada no coincide con la calculada, explicá la diferencia en el comentario. Dejá vacío lo que no está en esta ubicación.</p></div>
+  <div class="card"><div class="tw"><table><tr><th>Producto</th><th class="n">Calc.</th><th class="n">Contado</th></tr>
+  ${P.map((p, i) => { const sinUb = p.base['Por asignar'] !== undefined; const calc = sinUb ? '' : (p.loc[loc] || 0); return `<tr data-i="${i}" data-k="${esc(p.k)}" data-c="${calc}"><td>${esc(p.nombre)}<input class="cc" placeholder="Comentario" style="margin-top:4px;display:none"></td><td class="n">${calc === '' ? '<span class="mu">1er conteo</span>' : fmt(calc)}</td><td class="n" style="width:90px"><input class="cq" type="number" inputmode="decimal"></td></tr>`; }).join('')}
+  </table></div><br><button class="btn" id="cb">Guardar conteo</button></div>`;
+};
+INV.hist = () => {
+  const M = rows('MOVIMIENTOS').slice(-80).reverse();
+  return `<div class="card"><h3>Últimos movimientos</h3><div class="tw"><table><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th class="n">Cant.</th><th>De → A</th><th>Usuario</th></tr>
+  ${M.map(m => `<tr><td>${fD(f(m, 'Fecha'))}</td><td>${esc(f(m, 'Producto'))}</td><td>${esc(f(m, 'Tipo'))}</td><td class="n">${fmt(f(m, 'Cantidad'))}</td><td>${esc(f(m, 'Desde'))} → ${esc(f(m, 'Hacia'))}</td><td>${esc(f(m, 'Usuario'))}</td></tr>`).join('') || '<tr><td colspan="6" class="mu">Sin movimientos todavía</td></tr>'}</table></div></div>`;
+};
+W.inv = () => {
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.sub.inv = b.dataset.t; render(); });
+  const q = $('#q'); if (q) q.oninput = () => { S.sub.q = q.value; const pos = q.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
+  const P = stock();
+  document.querySelectorAll('[data-sol]').forEach(b => b.onclick = async () => {
+    const p = P[b.dataset.sol]; const cant = prompt('Cantidad a pedir para ' + p.nombre, Math.ceil(p.min - p.total - p.entrante));
+    if (!cant) return; b.disabled = true;
+    try { await api('solicitud', { id: p.id, producto: p.nombre, actual: p.total, min: p.min, cant }); toast('Solicitud registrada'); refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
+  });
+  const mb = $('#mb'); if (mb) mb.onclick = async () => {
+    const p = P[$('#mp').value]; const t = $('#mt').value;
+    const it = { fecha: $('#mf').value, id: p.id, producto: p.nombre, tipo: t, desde: $('#md').value, hacia: $('#mh').value, cant: $('#mc').value, ref: $('#mr').value, com: $('#mo').value };
+    if (!num(it.cant)) return toast('Cargá la cantidad');
+    if ((t === 'Entrada' || t === 'Ajuste') && !it.hacia) return toast('Elegí "Hacia"');
+    if (t === 'Salida' && !it.desde) return toast('Elegí "Desde"');
+    if (t === 'Traspaso' && (!it.desde || !it.hacia)) return toast('Elegí origen y destino');
+    mb.disabled = true;
+    try { await api('mov', { items: [it] }); toast('Movimiento guardado'); await refresh(true); } catch (e) { toast(e.message); mb.disabled = false; }
+  };
+  const cl = $('#cl'); if (cl) {
+    cl.onchange = () => { S.sub.cloc = cl.value; render(); };
+    document.querySelectorAll('tr[data-k]').forEach(tr => {
+      const qi = tr.querySelector('.cq'), ci = tr.querySelector('.cc');
+      qi.oninput = () => { const c = tr.dataset.c; ci.style.display = (qi.value !== '' && c !== '' && num(qi.value) !== num(c)) ? 'block' : 'none'; };
+    });
+    $('#cb').onclick = async () => {
+      const items = [];
+      document.querySelectorAll('tr[data-k]').forEach(tr => {
+        const qi = tr.querySelector('.cq'); if (qi.value === '') return;
+        const p = P[tr.dataset.k]; items.push({ id: p.id, producto: p.nombre, contada: qi.value, calc: tr.dataset.c, com: tr.querySelector('.cc').value });
+      });
+      if (!items.length) return toast('No cargaste ninguna cantidad');
+      $('#cb').disabled = true;
+      try { await api('conteo', { ubicacion: $('#cl').value, fecha: $('#cf').value, items }); toast('Conteo guardado (' + items.length + ')'); await refresh(true); } catch (e) { toast(e.message); $('#cb').disabled = false; }
+    };
+  }
+};
+
+// ─── Taller ───
+function viernes(fe) { const d = new Date(fe + 'T12:00:00'); d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7)); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function recetas() {
+  const R = rows('RECETAS').filter(r => f(r, 'Etapa') && f(r, 'Etapa') !== '—');
+  const pares = []; R.forEach(r => { const e = f(r, 'Etapa'), p = f(r, 'Producto final'); if (!pares.find(x => x.e === e && x.p === p)) pares.push({ e, p }); });
+  return { R, pares };
+}
+function tarifa(etapa, prod) {
+  const T = rows('TARIFAS').filter(t => f(t, 'Módulo') === 'Taller'); const pick = fn => num(f(T.find(fn) || {}, 'Monto'));
+  if (etapa[0] === '1') return pick(t => /reactancia/i.test(f(t, 'Concepto')));
+  if (etapa[0] === '2') return pick(t => /cableado/i.test(f(t, 'Concepto')));
+  if (etapa[0] === '3') return /UV15W/i.test(prod) ? pick(t => /UV15W/i.test(f(t, 'Concepto'))) : pick(t => /habilitaci/i.test(f(t, 'Concepto')) && !/UV15W/i.test(f(t, 'Concepto')));
+  if (etapa[0] === '4') return pick(t => /empaque/i.test(f(t, 'Concepto')));
+  return 0;
+}
+V.taller = () => {
+  const t = S.sub.tal || 'reg';
+  const tabs = [['reg', 'Registrar'], ['of', 'Órdenes'], ['pagos', 'Pagos'], ['rec', 'Recetas']];
+  return `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + (TAL[t] || TAL.reg)();
+};
+const TAL = {};
+TAL.reg = () => {
+  const { pares } = recetas();
+  const etapas = [...new Set(pares.map(x => x.e))].sort();
+  const e = S.sub.te || etapas[0] || '';
+  const prods = pares.filter(x => x.e === e).map(x => x.p);
+  const p = prods.includes(S.sub.tp) ? S.sub.tp : prods[0];
+  const ofs = rows('TALLER_OF').filter(o => f(o, 'Estado') === 'Abierta');
+  const users = rows('USUARIOS').map(u => f(u, 'Usuario'));
+  const reg = rows('TALLER_REGISTROS').slice(-15).reverse();
+  return `<div class="card"><h3>Registrar trabajo hecho</h3>
+  <label>Etapa</label><select id="te">${etapas.map(x => `<option ${x === e ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+  <label>Producto</label><select id="tp">${prods.map(x => `<option ${x === p ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+  <div class="g2"><div><label>Cantidad hecha</label><input id="tc" type="number" inputmode="numeric" value="${esc(S.sub.tq || '')}"></div><div><label>Fecha</label><input id="tf" type="date" value="${hoy()}"></div></div>
+  <label>Responsable (a quién se le paga)</label><select id="tr">${users.map(u => `<option ${u === (S.sub.tr || S.yo.u) ? 'selected' : ''}>${esc(u)}</option>`).join('')}<option value="__otro">Otro…</option></select>
+  <input id="tro" placeholder="Nombre" style="display:none;margin-top:6px">
+  <label>Orden de fabricación (opcional)</label><select id="to"><option value="">—</option>${ofs.map(o => `<option value="${esc(f(o, 'OF'))}">${esc(f(o, 'OF'))} · ${esc(f(o, 'Producto'))}</option>`).join('')}</select>
+  <label>Comentario</label><input id="tm">
+  <div id="tprev" style="margin-top:10px"></div><br><button class="btn" id="tb">Registrar</button></div>
+  <div class="card"><h3>Últimos registros</h3><div class="list">${reg.map(r => `<div><div class="row"><b class="sp">${fmt(f(r, 'Cantidad'))} × ${esc(f(r, 'Producto'))}</b><span class="tag ${f(r, 'Pagado') === 'SI' ? 'o' : 'w'}">${f(r, 'Pagado') === 'SI' ? 'pagado' : gs(f(r, 'Pago total'))}</span></div><span class="mu">${fD(f(r, 'Fecha'))} · ${esc(f(r, 'Etapa'))} · ${esc(f(r, 'Responsable'))}</span></div>`).join('') || '<p class="mu">Sin registros</p>'}</div></div>`;
+};
+function talPrev() {
+  const e = $('#te').value, p = $('#tp').value, q = num($('#tc').value);
+  const { R } = recetas(); const P = stock();
+  const L = R.filter(r => f(r, 'Etapa') === e && f(r, 'Producto final') === p && num(f(r, 'Cantidad')) > 0);
+  const pago = tarifa(e, p);
+  $('#tprev').innerHTML = `<p class="mu">Descuenta del Taller${q ? ' para ' + q + ' u.' : ' (por unidad)'}:</p><table>${L.map(r => {
+    const k = keyOf(f(r, 'ID insumo'), f(r, 'Insumo')); const need = num(f(r, 'Cantidad')) * (q || 1); const have = P[k] ? (P[k].loc.Taller ?? P[k].total) : 0;
+    return `<tr><td>${esc(f(r, 'Insumo'))}</td><td class="n">${fmt(need)} ${esc(f(r, 'Unidad'))}</td><td class="n">${need > have ? `<span class="tag e">hay ${fmt(have)}</span>` : ''}</td></tr>`;
+  }).join('')}</table><p style="margin-top:8px">Pago: <b>${gs(pago)}</b> c/u${q ? ' → <b>' + gs(pago * q) + '</b>' : ''}</p>`;
+}
+TAL.of = () => {
+  const { pares } = recetas(); const finales = pares.filter(x => x.e[0] === '4').map(x => x.p);
+  const O = rows('TALLER_OF').slice().reverse();
+  return `<div class="card"><h3>Nueva orden de fabricación</h3><label>Producto</label><select id="op">${finales.map(x => `<option>${esc(x)}</option>`).join('')}</select>
+  <div class="g2"><div><label>Cantidad</label><input id="oq" type="number" inputmode="numeric"></div><div><label>Responsable</label><select id="or">${rows('USUARIOS').map(u => `<option>${esc(f(u, 'Usuario'))}</option>`).join('')}</select></div></div>
+  <label>Comentario</label><input id="oc"><br><br><button class="btn" id="ob">Crear orden</button></div>
+  <div class="card"><h3>Órdenes</h3><div class="list">${O.map(o => { const p = num(f(o, 'Cantidad planificada')), h = num(f(o, 'Cantidad hecha')); return `<div><div class="row"><b class="sp">${esc(f(o, 'OF'))} · ${esc(f(o, 'Producto'))}</b><span class="tag ${f(o, 'Estado') === 'Terminada' ? 'o' : ''}">${esc(f(o, 'Estado'))}</span></div><div class="bar" style="margin:6px 0"><i style="width:${p ? Math.min(100, h / p * 100) : 0}%"></i></div><span class="mu">${fmt(h)} de ${fmt(p)} terminadas · ${esc(f(o, 'Responsable'))} · ${fD(f(o, 'Fecha'))}</span></div>`; }).join('') || '<p class="mu">Sin órdenes</p>'}</div></div>`;
+};
+TAL.pagos = () => {
+  const R = rows('TALLER_REGISTROS').filter(r => f(r, 'Pagado') !== 'SI');
+  const g = {}; R.forEach(r => { const k = f(r, 'Semana') + '|' + f(r, 'Responsable'); (g[k] = g[k] || { s: f(r, 'Semana'), r: f(r, 'Responsable'), t: 0, n: 0, d: {} }); g[k].t += num(f(r, 'Pago total')); g[k].n++; const e = f(r, 'Etapa'); g[k].d[e] = (g[k].d[e] || 0) + num(f(r, 'Cantidad')); });
+  const L = Object.values(g).sort((a, b) => a.s.localeCompare(b.s));
+  return `<div class="card"><p class="mu">Pagos pendientes de Taller y empaque, por semana (cierre viernes).${S.yo.admin ? ' Al marcar pagado se registra en Gastos.' : ''}</p></div>` + (L.map(x => `<div class="card"><div class="row"><b class="sp">${esc(x.r)}</b><b>${gs(x.t)}</b></div><p class="mu">Semana al ${fD(x.s)} · ${Object.entries(x.d).map(([e, q]) => esc(e.replace(/^\d /, '')) + ': ' + fmt(q)).join(' · ')}</p>
+  ${S.yo.admin ? `<br><button class="btn sm" data-pay="${esc(x.s)}|${esc(x.r)}">Marcar pagado</button>` : ''}</div>`).join('') || '<div class="card"><p>✅ No hay pagos pendientes.</p></div>');
+};
+TAL.rec = () => {
+  const { R, pares } = recetas();
+  return pares.map(x => `<div class="card"><h3>${esc(x.e)} · ${esc(x.p)}</h3><table>${R.filter(r => f(r, 'Etapa') === x.e && f(r, 'Producto final') === x.p).map(r => `<tr><td>${esc(f(r, 'Insumo'))}</td><td class="n">${fmt(f(r, 'Cantidad'))} ${esc(f(r, 'Unidad'))}</td></tr>`).join('')}</table><p class="mu" style="margin-top:6px">Pago ${gs(tarifa(x.e, x.p))} c/u</p></div>`).join('');
+};
+W.taller = () => {
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.sub.tal = b.dataset.t; render(); });
+  if ($('#te')) {
+    $('#te').onchange = () => { S.sub.te = $('#te').value; S.sub.tp = ''; S.sub.tq = $('#tc').value; render(); };
+    $('#tp').onchange = () => { S.sub.tp = $('#tp').value; talPrev(); };
+    $('#tc').oninput = talPrev;
+    $('#tr').onchange = () => { $('#tro').style.display = $('#tr').value === '__otro' ? 'block' : 'none'; };
+    talPrev();
+    $('#tb').onclick = async () => {
+      const resp = $('#tr').value === '__otro' ? $('#tro').value.trim() : $('#tr').value;
+      if (!num($('#tc').value)) return toast('Cargá la cantidad'); if (!resp) return toast('Falta el responsable');
+      $('#tb').disabled = true;
+      try { const r = await api('taller', { etapa: $('#te').value, producto: $('#tp').value, cantidad: $('#tc').value, fecha: $('#tf').value, responsable: resp, of: $('#to').value, com: $('#tm').value }); toast('Registrado · pago ' + gs(r.pago)); S.sub.tq = ''; await refresh(true); } catch (e) { toast(e.message); $('#tb').disabled = false; }
+    };
+  }
+  if ($('#ob')) $('#ob').onclick = async () => {
+    if (!num($('#oq').value)) return toast('Cargá la cantidad');
+    try { const id = await api('ofNueva', { producto: $('#op').value, cantidad: $('#oq').value, responsable: $('#or').value, com: $('#oc').value }); toast('Orden ' + id + ' creada'); await refresh(true); } catch (e) { toast(e.message); }
+  };
+  document.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
+    const [s, r] = b.dataset.pay.split('|'); const medio = prompt('Medio de pago (efectivo / transferencia)', 'efectivo'); if (medio === null) return;
+    b.disabled = true; try { const x = await api('pagar', { semana: s, responsable: r, medio }); toast('Pagado ' + gs(x.total)); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
+  });
+};
+
+// ─── Chapas ANDIAMO ───
+function pedidosCh() {
+  const L = rows('CHAPAS_LINEAS'), T = rows('CHAPAS_TANDAS');
+  return rows('CHAPAS_PEDIDOS').filter(p => f(p, 'Estado') !== 'Eliminado').map(p => {
+    const id = f(p, 'ID'); const tandas = T.filter(t => f(t, 'ID pedido') === id).sort((a, b) => String(f(a, 'Fecha')).localeCompare(f(b, 'Fecha')));
+    const mod = L.filter(l => f(l, 'ID pedido') === id).map(l => {
+      const tp = f(l, 'Tipo'); const tt = tandas.filter(t => f(t, 'Tipo') === tp);
+      const ent = tt.reduce((s, t) => s + num(f(t, 'Suman al pedido')), 0); const ped = num(f(l, 'Pedidas'));
+      return { tipo: tp, ped, ent, stock: tt.reduce((s, t) => s + num(f(t, 'Suman al stock taller')), 0), dev: tt.reduce((s, t) => s + num(f(t, 'Defectuosas')), 0), falt: Math.max(0, ped - ent) };
+    });
+    const ped = mod.reduce((s, m) => s + m.ped, 0), ent = mod.reduce((s, m) => s + m.ent, 0);
+    const d = dias(f(p, 'Fecha pedido')), plazo = num(f(p, 'Plazo')), rest = plazo ? plazo - d : null;
+    return { p, id, nombre: f(p, 'Nombre'), estado: f(p, 'Estado'), fecha: f(p, 'Fecha pedido'), tandas, mod, ped, ent, falt: Math.max(0, ped - ent), pct: ped ? Math.min(100, Math.round(ent / ped * 100)) : 0, d, plazo, rest };
+  });
+}
+V.chapas = () => {
+  const P = pedidosCh();
+  if (S.sub.ch) { const x = P.find(p => p.id === S.sub.ch); if (x) return chDetalle(x); }
+  const t = S.sub.cht || 'act';
+  const act = P.filter(p => p.estado === 'Activo'), comp = P.filter(p => p.estado === 'Completado');
+  let body = '';
+  if (t === 'act') body = act.map(x => `<div class="card" data-ch="${esc(x.id)}" style="cursor:pointer"><div class="row"><b class="sp">${esc(x.nombre)}</b>${x.rest !== null ? `<span class="tag ${x.rest < 0 ? 'e' : x.rest <= 5 ? 'w' : 'o'}">${x.rest < 0 ? Math.abs(x.rest) + 'd tarde' : x.rest + 'd rest.'}</span>` : ''}</div>
+    <p class="mu">${fD(x.fecha)} · ${x.d} días · ${x.mod.map(m => `${esc(m.tipo)} ${m.ent}/${m.ped}`).join(' · ')}</p><div class="bar" style="margin-top:8px"><i style="width:${x.pct}%"></i></div><p class="mu" style="margin-top:4px">${x.ent} de ${x.ped} entregadas (${x.pct}%) · faltan ${x.falt}</p></div>`).join('') || '<div class="card"><p class="mu">No hay pedidos activos.</p></div>';
+  else if (t === 'comp') {
+    const n = comp.length, avg = n ? Math.round(comp.reduce((s, x) => s + num(f(x.p, 'Días totales')), 0) / n) : 0, ot = comp.filter(x => !x.plazo || num(f(x.p, 'Días totales')) <= x.plazo).length;
+    body = `<div class="g3" style="margin-bottom:12px"><div class="kpi"><span class="mu">Completados</span><b>${n}</b></div><div class="kpi o"><span class="mu">Promedio días</span><b>${avg}</b></div><div class="kpi o"><span class="mu">A tiempo</span><b>${ot}/${n}</b></div></div>` +
+      comp.slice().reverse().map(x => `<div class="card" data-ch="${esc(x.id)}" style="cursor:pointer"><div class="row"><b class="sp">${esc(x.nombre)}</b><span class="tag ${x.plazo && num(f(x.p, 'Días totales')) > x.plazo ? 'w' : 'o'}">${esc(f(x.p, 'Días totales'))}d${x.plazo ? ' / plazo ' + x.plazo + 'd' : ''}</span></div><p class="mu">${fD(x.fecha)} → ${fD(f(x.p, 'Completado en'))} · ${x.ped} chapas · ${x.tandas.length} tandas</p></div>`).join('');
+  } else body = chNuevo();
+  return `<div class="tabs">${[['act', 'Activos (' + act.length + ')'], ['comp', 'Completados (' + comp.length + ')'], ['nuevo', '+ Nuevo pedido']].map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + body;
+};
+function chNuevo() {
+  return `<div class="card"><h3>Nuevo pedido a ANDIAMO</h3><label>Nombre / código</label><input id="nn" placeholder="Ej: Pedido Diciembre">
+  <div class="g2"><div><label>Fecha del pedido</label><input id="nf" type="date" value="${hoy()}"></div><div><label>Plazo (días)</label><input id="np" type="number" inputmode="numeric" placeholder="30"></div></div>
+  <label>Cantidades por modelo</label><div class="g2">${['Blanca', 'Negra', 'Inox', 'UV15'].map(t => `<div><span class="mu">${t}</span><input data-mod="${t}" type="number" inputmode="numeric" placeholder="0"></div>`).join('')}</div>
+  <label>Observaciones</label><textarea id="no"></textarea><br><br><button class="btn" id="nb">Crear pedido</button></div>`;
+}
+function chDetalle(x) {
+  const tipos = x.mod.map(m => m.tipo);
+  return `<button class="btn g sm" id="chb">← Volver</button><br><br>
+  <div class="card"><div class="row"><h2 class="sp" style="margin:0">${esc(x.nombre)}</h2><span class="tag">${esc(x.estado)}</span></div>
+  <p class="mu">Pedido ${fD(x.fecha)} · ${x.d} días${x.plazo ? ` · plazo ${x.plazo}d (vence ${fD(f(x.p, 'Vence'))})` : ''}</p>
+  ${x.rest !== null && x.estado === 'Activo' ? `<p style="margin-top:6px"><span class="tag ${x.rest < 0 ? 'e' : x.rest <= 5 ? 'w' : 'o'}">${x.rest < 0 ? '⚠ Plazo vencido hace ' + Math.abs(x.rest) + ' días' : x.rest === 0 ? '⚠ Vence hoy' : x.rest + ' días restantes'}</span></p>` : ''}
+  <div class="bar" style="margin:10px 0 4px"><i style="width:${x.pct}%"></i></div><p class="mu">${x.ent} de ${x.ped} entregadas (${x.pct}%)</p></div>
+  <div class="card"><h3>Por modelo</h3><table><tr><th>Modelo</th><th class="n">Pedidas</th><th class="n">Entreg.</th><th class="n">Faltan</th><th class="n">Devueltas</th></tr>${x.mod.map(m => `<tr><td>${esc(m.tipo)}</td><td class="n">${m.ped}</td><td class="n">${m.ent}</td><td class="n">${m.falt ? `<b>${m.falt}</b>` : '✓'}</td><td class="n">${m.dev || ''}</td></tr>`).join('')}</table></div>
+  ${x.estado === 'Activo' ? `<div class="card"><h3>Registrar tanda</h3><div class="g2"><div><label>Fecha</label><input id="tf" type="date" value="${hoy()}"></div><div><label>Modelo</label><select id="tt">${tipos.map(t => `<option>${esc(t)}</option>`).join('')}</select></div></div>
+  <div class="g2"><div><label>¿Quién trajo?</label><input id="tq" value="ANDIAMO"></div><div><label>¿Quién recibió?</label><input id="tr2" value="${esc(S.yo.u)}"></div></div>
+  <div class="g2"><div><label>✅ Nuevas</label><input id="tn" type="number" inputmode="numeric"></div><div><label>❌ Defectuosas devueltas</label><input id="td" type="number" inputmode="numeric"></div>
+  <div><label>♻️ Corregidas (pedidos ant.)</label><input id="tca" type="number" inputmode="numeric"></div><div><label>🔧 Corregidas (este pedido)</label><input id="tce" type="number" inputmode="numeric"></div></div>
+  <label>Observaciones</label><textarea id="to"></textarea><p class="mu">Nuevas + corregidas suman al stock de chapas del Taller.</p><br><button class="btn" id="tbn">Confirmar tanda</button></div>` : ''}
+  <div class="card"><h3>Tandas (${x.tandas.length})</h3><div class="list">${x.tandas.map((t, i) => `<div><div class="row"><b class="sp">#${i + 1} · ${fD(f(t, 'Fecha')) || 'sin fecha'} · ${esc(f(t, 'Tipo'))}</b>${f(t, 'Última edición') ? '<span class="tag w">editada</span>' : ''}<button class="btn g sm" data-ed="${esc(f(t, 'ID'))}">Editar</button></div>
+  <span class="mu">🚚 ${esc(f(t, 'Quién trajo'))} · 👤 ${esc(f(t, 'Quién recibió'))} · ✓ ${fmt(f(t, 'Nuevas'))} nuevas${num(f(t, 'Corregidas este')) ? ' · 🔧 ' + fmt(f(t, 'Corregidas este')) : ''}${num(f(t, 'Corregidas pedidos')) ? ' · ♻️ ' + fmt(f(t, 'Corregidas pedidos')) : ''}${num(f(t, 'Defectuosas')) ? ' · ❌ ' + fmt(f(t, 'Defectuosas')) : ''}</span>
+  ${f(t, 'Observaciones') ? `<p class="mu">💬 ${esc(f(t, 'Observaciones'))}</p>` : ''}<p class="mu">✍️ ${esc(f(t, 'Registrado por'))}</p></div>`).join('') || '<p class="mu">No hay tandas registradas.</p>'}</div></div>
+  <div class="row"><button class="btn s" id="chw">📤 Informe WhatsApp</button>${x.estado === 'Activo' ? '<button class="btn s" id="chc">✅ Completado</button>' : ''}${S.yo.admin ? '<button class="btn d" id="chx">Eliminar</button>' : ''}</div>`;
+}
+function chInforme(x) {
+  return [`📦 *RECEPCIÓN DE CHAPAS — ANDIAMO · TALLER*`, `🏷️ Pedido: *${x.nombre}*`, `📅 Fecha del pedido: ${fD(x.fecha)} (${x.d} días transcurridos)`,
+  x.plazo ? `⏱ Plazo: ${x.plazo}d — ${x.rest < 0 ? '¡Vencido hace ' + Math.abs(x.rest) + 'd!' : x.rest === 0 ? '¡Vence hoy!' : x.rest + 'd restantes'}` : '', `━━━━━━━━━━━━━━━━━━━━━━━`, ``,
+  `📊 *MOVIMIENTO DE MERCADERÍA*`, `▪️ Total pedidas: *${x.ped} chapas*`, `✅ Entregadas: *${x.ent}* | 🔲 Faltantes: *${x.falt}*`, ``, `📦 *DESGLOSE POR MODELO*`,
+  ...x.mod.map(m => `── ${m.tipo}\n   Pedidas: ${m.ped} | Entregadas: ${m.ent} | Faltantes: ${m.falt}${m.dev ? ' | Devueltas: ' + m.dev : ''}`), ``,
+  `📋 *TANDAS (${x.tandas.length})*`, ...x.tandas.map((t, i) => `*#${i + 1}* ${fD(f(t, 'Fecha'))} · ${f(t, 'Tipo')} · Nuevas ${f(t, 'Nuevas')}${num(f(t, 'Defectuosas')) ? ' · Dev ' + f(t, 'Defectuosas') : ''}${f(t, 'Observaciones') ? '\n📝 ' + f(t, 'Observaciones') : ''}`),
+  `━━━━━━━━━━━━━━━━━━━━━━━`, x.ent >= x.ped ? '🎉 *PEDIDO COMPLETADO*' : `⏳ Progreso: ${x.pct}%`].filter(l => l !== '').join('\n');
+}
+W.chapas = () => {
+  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.sub.cht = b.dataset.t; render(); });
+  document.querySelectorAll('[data-ch]').forEach(c => c.onclick = () => { S.sub.ch = c.dataset.ch; render(); window.scrollTo(0, 0); });
+  if ($('#nb')) $('#nb').onclick = async () => {
+    const lineas = [...document.querySelectorAll('[data-mod]')].filter(i => num(i.value) > 0).map(i => ({ tipo: i.dataset.mod, cant: i.value }));
+    if (!$('#nn').value.trim() || !lineas.length) return toast('Completá nombre y cantidades');
+    try { const id = await api('chPedido', { nombre: $('#nn').value.trim(), fecha: $('#nf').value, plazo: $('#np').value, lineas, obs: $('#no').value }); S.sub.ch = id; toast('Pedido creado'); await refresh(true); } catch (e) { toast(e.message); }
+  };
+  if (!S.sub.ch) return;
+  const x = pedidosCh().find(p => p.id === S.sub.ch);
+  $('#chb').onclick = () => { S.sub.ch = null; render(); };
+  if ($('#tbn')) $('#tbn').onclick = async () => {
+    $('#tbn').disabled = true;
+    try { await api('chTanda', { pedido: x.id, fecha: $('#tf').value, tipo: $('#tt').value, trajo: $('#tq').value, recibio: $('#tr2').value, n: $('#tn').value, d: $('#td').value, ca: $('#tca').value, ce: $('#tce').value, obs: $('#to').value }); toast('Tanda registrada'); await refresh(true); } catch (e) { toast(e.message); $('#tbn').disabled = false; }
+  };
+  $('#chw').onclick = () => modal(`<h3>Informe WhatsApp</h3><pre id="rep">${esc(chInforme(x))}</pre><br><button class="btn" id="cp" style="width:100%">📋 Copiar</button>`, () => { $('#cp').onclick = () => { navigator.clipboard?.writeText(chInforme(x)).then(() => toast('Copiado')).catch(() => toast('No se pudo copiar')); }; });
+  if ($('#chc')) $('#chc').onclick = async () => { if (!confirm('¿Marcar "' + x.nombre + '" como completado?')) return; try { await api('chEstado', { id: x.id, estado: 'Completado' }); toast('Archivado'); S.sub.ch = null; await refresh(true); } catch (e) { toast(e.message); } };
+  if ($('#chx')) $('#chx').onclick = async () => { if (!confirm('¿Eliminar "' + x.nombre + '"?')) return; try { await api('chEstado', { id: x.id, estado: 'Eliminado' }); S.sub.ch = null; await refresh(true); } catch (e) { toast(e.message); } };
+  document.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => {
+    const t = x.tandas.find(t => f(t, 'ID') === b.dataset.ed);
+    modal(`<h3>Editar tanda</h3><label>Fecha</label><input id="ef" type="date" value="${esc(String(f(t, 'Fecha')).slice(0, 10))}">
+    <div class="g2"><div><label>Nuevas</label><input id="en" type="number" value="${esc(f(t, 'Nuevas'))}"></div><div><label>Defectuosas</label><input id="ed" type="number" value="${esc(f(t, 'Defectuosas'))}"></div>
+    <div><label>Corr. pedidos ant.</label><input id="eca" type="number" value="${esc(f(t, 'Corregidas pedidos'))}"></div><div><label>Corr. este pedido</label><input id="ece" type="number" value="${esc(f(t, 'Corregidas este'))}"></div></div>
+    <label>Observaciones</label><textarea id="eo">${esc(f(t, 'Observaciones'))}</textarea><p class="mu">Queda registrado quién editó y la versión anterior.</p><br><button class="btn" id="es" style="width:100%">Guardar cambios</button>`,
+      () => { $('#es').onclick = async () => { try { await api('chEditTanda', { id: b.dataset.ed, fecha: $('#ef').value, n: $('#en').value, d: $('#ed').value, ca: $('#eca').value, ce: $('#ece').value, obs: $('#eo').value }); closeModal(); toast('Tanda editada'); await refresh(true); } catch (e) { toast(e.message); } }; });
+  });
+};
+function modal(html, wire) { const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov'; o.innerHTML = `<div class="sheet">${html}<br><button class="btn g" style="width:100%;margin-top:8px" id="ovx">Cerrar</button></div>`; document.body.appendChild(o); o.onclick = e => { if (e.target === o) closeModal(); }; $('#ovx').onclick = closeModal; wire && wire(); }
+function closeModal() { $('#ov')?.remove(); }
+
+// ─── Más ───
+const MAS = [
+  ['agenda', '📅', 'Agenda'], ['facturas', '🧾', 'Facturas pendientes'], ['clientes', '👥', 'Guía de clientes'], ['proveedores', '🏭', 'Guía de proveedores'],
+  ['ventas', '🚚', 'Ventas y logística'], ['st', '🔧', 'Servicio técnico'], ['import', '🚢', 'Importaciones'], ['comisiones', '💰', 'Comisiones'],
+  ['panel', '📊', 'Panel principal', 1], ['gastos', '💸', 'Gastos', 1], ['usuarios', '🔑', 'Usuarios y claves', 1], ['cuenta', '🙋', 'Mi cuenta']];
+V.mas = () => `<div class="card more">${MAS.filter(m => !m[3] || S.yo.admin).map(([k, i, l]) => `<a href="#" data-m="${k}"><span style="font-size:20px">${i}</span>${l}</a>`).join('')}</div>`;
+W.mas = () => document.querySelectorAll('[data-m]').forEach(a => a.onclick = e => { e.preventDefault(); const m = MAS.find(x => x[0] === a.dataset.m); go(m[0], m[2]); });
+
+function tablaGen(tab, cols, vacio) {
+  const R = rows(tab);
+  if (!R.length) return `<div class="card"><p class="mu">${vacio || 'Se completa con la sincronización de Odoo (próxima etapa).'}</p></div>`;
+  return `<div class="card"><div class="tw"><table><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${R.map(r => `<tr>${cols.map(c => `<td>${esc(f(r, c))}</td>`).join('')}</tr>`).join('')}</table></div></div>`;
+}
+V.agenda = () => {
+  const A = rows('AGENDA').sort((a, b) => String(f(a, 'Fecha') + f(a, 'Hora')).localeCompare(f(b, 'Fecha') + f(b, 'Hora')));
+  const fut = A.filter(a => String(f(a, 'Fecha')) >= hoy()), pas = A.filter(a => String(f(a, 'Fecha')) < hoy()).reverse().slice(0, 10);
+  const it = a => `<div><div class="row"><b class="sp">${fD(f(a, 'Fecha'))} ${esc(f(a, 'Hora'))} · ${esc(f(a, 'Título'))}</b><span class="tag">${esc(f(a, 'Tipo'))}</span></div><span class="mu">${[f(a, 'Cliente'), f(a, 'Factura'), f(a, 'Monto') ? gs(f(a, 'Monto')) : '', f(a, 'Comentario')].filter(Boolean).map(esc).join(' · ')}</span></div>`;
+  return `<div class="card"><p class="mu">Agenda del equipo. Los eventos los carga Agente 001 en el calendario de dany022.ia; los cobros a crédito se avisan 3 días antes y el día del vencimiento.</p></div>
+  <div class="card"><h3>Próximos</h3><div class="list">${fut.map(it).join('') || '<p class="mu">Nada agendado</p>'}</div></div>
+  ${pas.length ? `<div class="card"><h3>Pasados</h3><div class="list">${pas.map(it).join('')}</div></div>` : ''}`;
+};
+V.facturas = () => {
+  const R = rows('FACTURAS_PENDIENTES'); if (!R.length) return tablaGen('FACTURAS_PENDIENTES', []);
+  const t = S.sub.fac || 'Contado';
+  const L = R.filter(r => f(r, 'Tipo') === t).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
+  return `<div class="tabs">${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}</div>
+  <div class="card"><b>Saldo ${t.toLowerCase()}: ${gs(L.reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b></div>` +
+    L.map(r => { const d = num(f(r, 'Días vencida')); return `<div class="card"><div class="row"><b class="sp">${esc(f(r, 'Cliente'))}</b><span class="tag ${d > 30 ? 'e' : d > 0 ? 'w' : 'o'}">${d > 0 ? d + ' días vencida' : 'al día'}</span></div><p class="mu">${esc(f(r, 'N° fiscal') || f(r, 'Factura'))} · vence ${fD(f(r, 'Vencimiento'))} · ${esc(f(r, 'Vendedor'))}</p><p><b>${gs(f(r, 'Saldo'))}</b>${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="_blank" rel="noopener">Odoo</a>` : ''}</p></div>`; }).join('');
+};
+W.facturas = () => document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.sub.fac = b.dataset.f; render(); });
+V.clientes = () => {
+  const R = rows('CLIENTES'); if (!R.length) return tablaGen('CLIENTES', []);
+  const t = S.sub.cli || 'deuda';
+  const L = t === 'deuda' ? R.filter(r => num(f(r, 'Saldo deuda')) > 0) : R.filter(r => num(f(r, 'Meses sin pedir')) >= 6);
+  return `<div class="tabs"><button data-c="deuda" class="${t === 'deuda' ? 'on' : ''}">Con deuda</button><button data-c="6m" class="${t === '6m' ? 'on' : ''}">Pidió hace +6 meses</button></div>` +
+    L.map(r => `<div class="card"><b>${esc(f(r, 'Cliente'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto última'))}${f(r, 'Saldo deuda') ? ' · deuda ' + gs(f(r, 'Saldo deuda')) : ''}</p></div>`).join('');
+};
+W.clientes = () => document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.sub.cli = b.dataset.c; render(); });
+V.proveedores = () => { const R = rows('PROVEEDORES'); if (!R.length) return tablaGen('PROVEEDORES', []); return R.map(r => `<div class="card"><b>${esc(f(r, 'Empresa'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto'))}${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="_blank" rel="noopener">Factura</a>` : ''}</p></div>`).join(''); };
+V.ventas = () => `<h3>Pedidos confirmados</h3>` + tablaGen('PEDIDOS', ['Pedido', 'Fecha', 'Cliente', 'Vendedor', 'Total', 'Estado entrega']) + `<h3>Entregas</h3>` + tablaGen('ENTREGAS', ['Salida', 'Cliente', 'Fecha programada', 'Fecha entregada', 'Estado']);
+V.st = () => tablaGen('ST_ORDENES', ['RMA Odoo', 'Cliente', 'Fecha asignada', 'Hora', 'Técnico', 'Monto a pagar', 'Pagado']);
+V.comisiones = () => tablaGen('COMISIONES', ['Período', 'Factura', 'Cliente', 'Monto cobrado', 'Comisión', 'Estado'], 'Se completa con la sincronización de Odoo (próxima etapa). Solo lo ve la persona etiquetada y el administrador.');
+V.import = () => rows('IMPORTACIONES').map(i => `<div class="card"><div class="row"><b class="sp">${esc(f(i, 'Producto'))}</b><span class="tag ${/SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w'}">${esc(f(i, 'Estado'))}</span></div>
+  <p class="mu">${esc(f(i, 'Proveedor'))} · ${esc(f(i, 'Origen'))}${f(i, 'Cantidad') ? ' · ' + fmt(f(i, 'Cantidad')) + ' u.' : ''}${f(i, 'Monto USD') ? ' · USD ' + fmt(f(i, 'Monto USD')) : ''}</p>
+  <p class="mu">Forwarder: ${esc(f(i, 'Forwarder'))}${f(i, 'ETD') ? ' · ETD ' + fD(f(i, 'ETD')) : ''}${f(i, 'Llegada') ? ' · llegada ' + esc(f(i, 'Llegada')) : ''}</p>
+  ${f(i, 'Pendientes') ? `<p style="margin-top:6px">⚠️ ${esc(f(i, 'Pendientes'))}</p>` : ''}</div>`).join('') || '<div class="card"><p class="mu">Sin importaciones</p></div>';
+V.panel = () => {
+  if (!S.yo.admin) return '';
+  const P = Object.values(stock()); const G = rows('GASTOS'); const mes = hoy().slice(0, 7);
+  const gm = G.filter(g => String(f(g, 'Fecha')).slice(0, 7) === mes);
+  const pend = rows('TALLER_REGISTROS').filter(r => f(r, 'Pagado') !== 'SI');
+  const fac = rows('FACTURAS_PENDIENTES');
+  return `<div class="g2" style="margin-bottom:12px"><div class="kpi"><span class="mu">Gastos del mes</span><b>${gs(gm.reduce((s, g) => s + num(f(g, 'Monto')), 0))}</b></div>
+  <div class="kpi w"><span class="mu">Pagos taller pendientes</span><b>${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div>
+  <div class="kpi e"><span class="mu">Productos bajo mínimo</span><b>${P.filter(p => p.falta).length}</b></div>
+  <div class="kpi"><span class="mu">Por cobrar (Odoo)</span><b>${fac.length ? gs(fac.reduce((s, r) => s + num(f(r, 'Saldo')), 0)) : '—'}</b></div></div>
+  <div class="card"><p class="mu">Ventas del mes contra la meta de 100 millones, cobranzas vencidas y producción se suman con la sincronización de Odoo.</p></div>`;
+};
+V.gastos = () => {
+  if (!S.yo.admin) return '';
+  const G = rows('GASTOS').slice().reverse(); const cat = {}; G.forEach(g => { const c = f(g, 'Categoría') || 'Otros'; cat[c] = (cat[c] || 0) + num(f(g, 'Monto')); });
+  return `<div class="card"><h3>Por categoría</h3><table>${Object.entries(cat).map(([c, v]) => `<tr><td>${esc(c)}</td><td class="n">${gs(v)}</td></tr>`).join('') || '<tr><td class="mu">Sin gastos</td></tr>'}</table></div>
+  <div class="card"><h3>Detalle</h3><div class="list">${G.map(g => `<div><div class="row"><b class="sp">${esc(f(g, 'Concepto'))}</b><b>${gs(f(g, 'Monto'))}</b></div><span class="mu">${fD(f(g, 'Fecha'))} · ${esc(f(g, 'Categoría'))} · ${esc(f(g, 'Pagado a'))} · ${esc(f(g, 'Medio'))}</span></div>`).join('') || '<p class="mu">Sin gastos</p>'}</div></div>`;
+};
+V.usuarios = () => {
+  if (!S.yo.admin) return '';
+  return `<div class="card"><p class="mu">Asigná una clave temporal; la persona la cambia la primera vez que entra.</p></div>` + rows('USUARIOS').map(u => `<div class="card"><div class="row"><b class="sp">${esc(f(u, 'Usuario'))}</b><span class="mu">${esc(f(u, 'Rol'))}</span><button class="btn sm s" data-rp="${esc(f(u, 'Usuario'))}">Clave temporal</button></div></div>`).join('');
+};
+W.usuarios = () => document.querySelectorAll('[data-rp]').forEach(b => b.onclick = async () => {
+  const p = prompt('Clave temporal para ' + b.dataset.rp + ' (mínimo 4 caracteres)'); if (!p) return;
+  try { await api('resetPass', { u: b.dataset.rp, p }); toast('Listo. ' + b.dataset.rp + ' la cambia al entrar'); } catch (e) { toast(e.message); }
+});
+V.cuenta = () => `<div class="card"><b>${esc(S.yo.u)}</b><p class="mu">${esc(S.yo.rol || '')}</p><br><div class="row"><button class="btn s" id="cc">Cambiar mi clave</button><button class="btn d" id="lo">Salir</button></div></div>`;
+W.cuenta = () => { $('#cc').onclick = () => { S.yo.cambiar = true; render(); }; $('#lo').onclick = logout; };
+
+// ─── Arranque ───
+render();
+if (S.tok) refresh(true);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+</script>
+</body>
+</html>
