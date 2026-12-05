@@ -515,6 +515,7 @@ function facturas() {
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const mesLbl = k => MESES[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(2, 4);
 const META = 100000000;
+const corte = () => { const r = rows('CONFIG').find(c => f(c, 'Clave') === 'fecha_corte_cobranzas'); return r ? String(f(r, 'Valor')).slice(0, 10) : ''; };
 
 // ─── Más ───
 const MAS = [
@@ -576,12 +577,13 @@ V.agenda = () => {
 };
 V.facturas = () => {
   const anu = new Set(facturas().filter(x => x.anulada).map(x => x.fiscal));
-  const R = rows('FACTURAS_PENDIENTES').filter(r => !anu.has(f(r, 'N° fiscal'))); if (!R.length) return tablaGen('FACTURAS_PENDIENTES', []);
+  const R0 = rows('FACTURAS_PENDIENTES').filter(r => !anu.has(f(r, 'N° fiscal'))); if (!R0.length) return tablaGen('FACTURAS_PENDIENTES', []);
+  const c = corte(); const viejas = R0.filter(r => c && String(f(r, 'Fecha')).slice(0, 10) < c); const R = R0.filter(r => !c || String(f(r, 'Fecha')).slice(0, 10) >= c);
   const t = S.sub.fac || 'Contado';
-  const L = R.filter(r => f(r, 'Tipo') === t).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
-  return `<div class="tabs">${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}</div>
-  <div class="card"><b>Saldo ${t.toLowerCase()}: ${gs(L.reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b></div>` +
-    L.map(r => { const d = num(f(r, 'Días vencida')); return `<div class="card"><div class="row"><b class="sp">${esc(f(r, 'Cliente'))}</b><span class="tag ${d > 30 ? 'e' : d > 0 ? 'w' : 'o'}">${d > 0 ? d + ' días vencida' : 'al día'}</span></div><p class="mu">${esc(f(r, 'N° fiscal') || f(r, 'Factura'))} · vence ${fD(f(r, 'Vencimiento'))} · ${esc(f(r, 'Vendedor'))}</p><p><b>${gs(f(r, 'Saldo'))}</b>${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="_blank" rel="noopener">Odoo</a>` : ''}</p></div>`; }).join('');
+  const L = (t === 'Anteriores' ? viejas : R.filter(r => f(r, 'Tipo') === t)).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
+  return `<div class="tabs">${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}${viejas.length ? `<button data-f="Anteriores" class="${t === 'Anteriores' ? 'on' : ''}">Antes del ${fD(c)} (${viejas.length})</button>` : ''}</div>
+  <div class="card"><b>${t === 'Anteriores' ? 'Saldo anterior al corte' : 'Saldo ' + t.toLowerCase()}: ${gs(L.reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b>${t === 'Anteriores' ? '<p class="mu">Siguen abiertas en Odoo; no suman en cobranzas ni en el panel. Revisalas en la pestaña REVISION_ABIERTAS.</p>' : (c ? `<p class="mu">Facturas desde el ${fD(c)}.</p>` : '')}</div>` +
+    L.map(r => { const d = num(f(r, 'Días vencida')); return `<div class="card"><div class="row"><b class="sp">${esc(f(r, 'Cliente'))}</b><span class="tag ${d > 30 ? 'e' : d > 0 ? 'w' : 'o'}">${d > 0 ? d + ' días vencida' : 'al día'}</span></div><p class="mu">${esc(f(r, 'N° fiscal') || f(r, 'Factura'))} · ${fD(f(r, 'Fecha'))} · vence ${fD(f(r, 'Vencimiento'))} · ${esc(f(r, 'Vendedor'))}</p><p><b>${gs(f(r, 'Saldo'))}</b>${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="odoo_window" rel="noopener">Odoo</a>` : ''}</p></div>`; }).join('');
 };
 W.facturas = () => document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.sub.fac = b.dataset.f; render(); });
 V.clientes = () => {
@@ -613,8 +615,10 @@ V.panel = () => {
   const cnt = meses.map(m => FF.filter(x => x.fecha.slice(0, 7) === m).length);
   const prev = meses.map(m => { const pm = (Number(m.slice(0, 4)) - 1) + m.slice(4); return FF.filter(x => x.fecha.slice(0, 7) === pm).reduce((s, x) => s + x.total, 0); });
   const ventasMes = F.filter(x => x.fecha.slice(0, 7) === mesAct).reduce((s, x) => s + x.total, 0);
-  const porCobrar = F.filter(x => x.estado === 'Abierta').reduce((s, x) => s + x.saldo, 0);
-  const vencido = F.filter(x => x.estado === 'Abierta' && x.saldo > 0 && (x.vence || x.fecha) < hoy()).reduce((s, x) => s + x.saldo, 0);
+  const c0 = corte(); const abiertas = F.filter(x => x.estado === 'Abierta' && x.saldo > 0);
+  const porCobrar = abiertas.filter(x => !c0 || x.fecha >= c0).reduce((s, x) => s + x.saldo, 0);
+  const anteriores = abiertas.filter(x => c0 && x.fecha < c0).reduce((s, x) => s + x.saldo, 0);
+  const vencido = abiertas.filter(x => (!c0 || x.fecha >= c0) && (x.vence || x.fecha) < hoy()).reduce((s, x) => s + x.saldo, 0);
   const max = Math.max(META, ...tot, ...prev, 1) * 1.08;
   const W_ = 640, H_ = 220, pl = 44, pb = 22, bw = (W_ - pl) / 12;
   const y = v => H_ - pb - (v / max) * (H_ - pb - 8);
@@ -625,7 +629,7 @@ V.panel = () => {
   const sel = (id, opts, v, all) => `<select id="${id}">${all ? `<option value="">${all}</option>` : ''}${opts.map(o => `<option ${String(v || '') === String(o) ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
   return `<div class="g2" style="margin-bottom:12px">
   <div class="kpi ${ventasMes >= META ? 'o' : ''}"><span class="mu">Ventas ${mesLbl(mesAct)}</span><b>${gs(ventasMes)}</b><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, ventasMes / META * 100)}%"></i></div><span class="mu">${Math.round(ventasMes / META * 100)}% de la meta de 100M</span></div>
-  <div class="kpi"><span class="mu">Por cobrar</span><b>${F.length ? gs(porCobrar) : '—'}</b><span class="mu">vencido ${gs(vencido)}</span></div>
+  <div class="kpi"><span class="mu">Por cobrar</span><b>${F.length ? gs(porCobrar) : '—'}</b><span class="mu">vencido ${gs(vencido)}${anteriores ? ' · + ' + gs(anteriores) + ' antes del ' + fD(c0) : ''}</span></div>
   <div class="kpi"><span class="mu">Gastos ${mesLbl(mesAct)}</span><b>${gs(rows('GASTOS').filter(g => String(f(g, 'Fecha')).slice(0, 7) === mesAct).reduce((s, g) => s + num(f(g, 'Monto')), 0))}</b></div>
   <div class="kpi ${P.filter(p => p.falta).length ? 'e' : ''}"><span class="mu">Bajo mínimo · pagos taller</span><b>${P.filter(p => p.falta).length} · ${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div></div>
   <div class="card"><div class="row"><h3 class="sp" style="margin:0">Ventas por mes</h3><span class="mu">sin anuladas</span></div>

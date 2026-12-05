@@ -10,7 +10,7 @@ const TOKEN_DAYS = 30;
 // Pestañas que ve todo el equipo
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
-  'FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES'];
+  'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES'];
 const TABS_ADMIN = ['GASTOS'];
 
 // ───────────────────────── utilidades ─────────────────────────
@@ -464,9 +464,13 @@ function sincronizarOdoo() {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try { return syncCore_(); } finally { lock.releaseLock(); }
 }
+function corte_() {
+  try { const c = table_('CONFIG'); const r = c.r.find(x => x[0] === 'fecha_corte_cobranzas'); return r ? String(r[1]).slice(0, 10) : ''; } catch (e) { return ''; }
+}
 function syncCore_() {
   try {
     const base = odooCfg_().url;
+    const corte = corte_();
     const hoy = hoy_();
     // ── Facturas de cliente ──
     const fields = ['id', 'number', 'numeracion', 'l10n_latam_document_number', 'partner_id', 'user_id', 'date_invoice', 'date_due', 'amount_total', 'residual', 'state', 'credito', 'refund_invoice_ids', 'origin'];
@@ -503,7 +507,7 @@ function syncCore_() {
     rowsF.filter(ok).forEach(r => {
       const k = r[4]; if (!k) return;
       const c = cli[k] || (cli[k] = { n: r[3], deuda: 0, ult: '', monto: 0, fac: '', link: '' });
-      if (r[10] === 'Abierta') c.deuda += Number(r[9]) || 0;
+      if (r[10] === 'Abierta' && (!corte || r[6] >= corte)) c.deuda += Number(r[9]) || 0;
       if (r[6] >= c.ult) { c.ult = r[6]; c.monto = r[8]; c.fac = r[1]; c.link = r[15]; }
     });
     const ids = Object.keys(cli).map(Number);
