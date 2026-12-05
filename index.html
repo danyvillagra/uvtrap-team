@@ -501,9 +501,24 @@ W.chapas = () => {
 function modal(html, wire) { const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov'; o.innerHTML = `<div class="sheet">${html}<br><button class="btn g" style="width:100%;margin-top:8px" id="ovx">Cerrar</button></div>`; document.body.appendChild(o); o.onclick = e => { if (e.target === o) closeModal(); }; $('#ovx').onclick = closeModal; wire && wire(); }
 function closeModal() { $('#ov')?.remove(); }
 
+
+// ─── Facturas (regla odoo-anulados: auto = nota de crédito o cancelada; manual = FACTURAS_ANULADAS) ───
+function anuladasManual() { const m = {}; rows('FACTURAS_ANULADAS').forEach(a => m[String(f(a, 'ID factura'))] = f(a, 'Motivo') || 'Marcada manualmente'); return m; }
+function facturas() {
+  const man = anuladasManual();
+  return rows('FACTURAS').map(r => {
+    const id = String(f(r, 'ID')); const auto = f(r, 'Anulada') === 'SI';
+    return { id, fiscal: f(r, 'N° fiscal'), num: f(r, 'Número Odoo'), cliente: f(r, 'Cliente'), vend: f(r, 'Vendedor'), fecha: String(f(r, 'Fecha')).slice(0, 10), vence: String(f(r, 'Vence')).slice(0, 10), total: num(f(r, 'Total')), saldo: num(f(r, 'Saldo')), estado: f(r, 'Estado'), tipo: f(r, 'Tipo'), link: f(r, 'Link'),
+      anulada: auto || !!man[id], manual: !!man[id], motivo: auto ? f(r, 'Motivo') : (man[id] || '') };
+  });
+}
+const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const mesLbl = k => MESES[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(2, 4);
+const META = 100000000;
+
 // ─── Más ───
 const MAS = [
-  ['agenda', '📅', 'Agenda'], ['facturas', '🧾', 'Facturas pendientes'], ['clientes', '👥', 'Guía de clientes'], ['proveedores', '🏭', 'Guía de proveedores'],
+  ['consulta', '🔎', 'Consulta de facturas'], ['agenda', '📅', 'Agenda'], ['facturas', '🧾', 'Facturas pendientes'], ['clientes', '👥', 'Guía de clientes'], ['proveedores', '🏭', 'Guía de proveedores'],
   ['ventas', '🚚', 'Ventas y logística'], ['st', '🔧', 'Servicio técnico'], ['import', '🚢', 'Importaciones'], ['comisiones', '💰', 'Comisiones'],
   ['panel', '📊', 'Panel principal', 1], ['gastos', '💸', 'Gastos', 1], ['usuarios', '🔑', 'Usuarios y claves', 1], ['cuenta', '🙋', 'Mi cuenta']];
 V.mas = () => `<div class="card more">${MAS.filter(m => !m[3] || S.yo.admin).map(([k, i, l]) => `<a href="#" data-m="${k}"><span style="font-size:20px">${i}</span>${l}</a>`).join('')}</div>`;
@@ -514,6 +529,43 @@ function tablaGen(tab, cols, vacio) {
   if (!R.length) return `<div class="card"><p class="mu">${vacio || 'Se completa con la sincronización de Odoo (próxima etapa).'}</p></div>`;
   return `<div class="card"><div class="tw"><table><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${R.map(r => `<tr>${cols.map(c => `<td>${esc(f(r, c))}</td>`).join('')}</tr>`).join('')}</table></div></div>`;
 }
+
+V.consulta = () => {
+  const F = facturas();
+  if (!F.length) return `<div class="card"><p class="mu">Las facturas llegan con la sincronización de Odoo (etapa 3).</p></div>`;
+  const q = S.sub.fq || {}; const meses = [...new Set(F.map(x => x.fecha.slice(0, 7)))].sort().reverse(); const vends = [...new Set(F.map(x => x.vend).filter(Boolean))].sort();
+  const mes = q.mes ?? meses[0];
+  let L = F.filter(x => (!mes || x.fecha.slice(0, 7) === mes) && (!q.vend || x.vend === q.vend) && (!q.tipo || x.tipo === q.tipo) &&
+    (!q.est || (q.est === 'pend' ? x.saldo > 0 && x.estado === 'Abierta' : x.estado === 'Pagada')) && (q.anu || !x.anulada) &&
+    (!q.t || (x.cliente + ' ' + x.fiscal + ' ' + x.num).toLowerCase().includes(q.t.toLowerCase())));
+  L.sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const val = L.filter(x => !x.anulada); const nAnu = L.length - val.length;
+  const sel = (id, opts, v, all) => `<select id="${id}"><option value="">${all}</option>${opts.map(o => `<option value="${esc(o[0])}" ${String(v || '') === String(o[0]) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+  return `<div class="card"><input id="fq_t" placeholder="Buscar cliente o N° de factura…" value="${esc(q.t || '')}">
+  <div class="g2" style="margin-top:8px">${sel('fq_mes', meses.map(m => [m, mesLbl(m)]), mes, 'Todos los meses')}${sel('fq_vend', vends.map(v => [v, v]), q.vend, 'Todos los vendedores')}
+  ${sel('fq_tipo', [['Contado', 'Contado'], ['Crédito', 'Crédito']], q.tipo, 'Contado y crédito')}${sel('fq_est', [['pend', 'Pendientes'], ['pag', 'Pagadas']], q.est, 'Todos los estados')}</div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:var(--tx)"><input type="checkbox" id="fq_anu" style="width:auto" ${q.anu ? 'checked' : ''}> Mostrar anuladas</label></div>
+  <div class="g3" style="margin-bottom:12px"><div class="kpi"><span class="mu">Facturas</span><b>${val.length}</b></div><div class="kpi"><span class="mu">Vendido</span><b>${gs(val.reduce((s, x) => s + x.total, 0))}</b></div><div class="kpi w"><span class="mu">Saldo</span><b>${gs(val.reduce((s, x) => s + x.saldo, 0))}</b></div></div>
+  ${nAnu ? `<p class="mu" style="margin-bottom:8px">${nAnu} anulada${nAnu > 1 ? 's' : ''} en la lista (no suman)</p>` : ''}
+  <div class="card"><div class="list">${L.slice(0, 300).map(x => `<div style="${x.anulada ? 'opacity:.45' : ''}"><div class="row"><b class="sp">${esc(x.cliente)}</b>${x.anulada ? `<span class="tag e">ANULADA</span>` : x.estado === 'Pagada' ? '<span class="tag o">Pagada</span>' : `<span class="tag w">Saldo ${gs(x.saldo)}</span>`}</div>
+  <div class="row"><span class="mu sp">${esc(x.fiscal)} · ${fD(x.fecha)} · ${esc(x.tipo)} · ${esc(x.vend)}${x.anulada && x.motivo ? ' · ' + esc(x.motivo) : ''}</span><b>${x.anulada ? `<s>${gs(x.total)}</s>` : gs(x.total)}</b></div>
+  <div class="row" style="margin-top:4px">${x.link ? `<a class="btn g sm" href="${esc(x.link)}" target="odoo_window" rel="noopener">Ver en Odoo</a>` : ''}${S.yo.admin && !(x.anulada && !x.manual) ? `<button class="btn sm ${x.manual ? 's' : 'd'}" data-an="${esc(x.id)}">${x.manual ? '↩ Restaurar' : '✕ Anular'}</button>` : ''}</div></div>`).join('') || '<p class="mu">Sin facturas con esos filtros</p>'}</div>${L.length > 300 ? '<p class="mu">Mostrando 300; afiná los filtros.</p>' : ''}</div>`;
+};
+W.consulta = () => {
+  const q = S.sub.fq || (S.sub.fq = {});
+  const set = (k, v) => { q[k] = v; render(); };
+  const t = $('#fq_t'); if (!t) return;
+  t.onchange = () => set('t', t.value);
+  $('#fq_mes').onchange = e => set('mes', e.target.value); $('#fq_vend').onchange = e => set('vend', e.target.value);
+  $('#fq_tipo').onchange = e => set('tipo', e.target.value); $('#fq_est').onchange = e => set('est', e.target.value); $('#fq_anu').onchange = e => set('anu', e.target.checked);
+  const F = facturas();
+  document.querySelectorAll('[data-an]').forEach(b => b.onclick = async () => {
+    const x = F.find(y => y.id === b.dataset.an); let motivo = '';
+    if (!x.manual) { motivo = prompt('Motivo de la anulación de ' + x.fiscal + ' (' + x.cliente + ')', 'Cancelada sin nota de crédito'); if (motivo === null) return; }
+    b.disabled = true; try { const r = await api('anular', { id: x.id, fiscal: x.fiscal, cliente: x.cliente, motivo }); toast('Factura ' + r); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
+  });
+};
+
 V.agenda = () => {
   const A = rows('AGENDA').sort((a, b) => String(f(a, 'Fecha') + f(a, 'Hora')).localeCompare(f(b, 'Fecha') + f(b, 'Hora')));
   const fut = A.filter(a => String(f(a, 'Fecha')) >= hoy()), pas = A.filter(a => String(f(a, 'Fecha')) < hoy()).reverse().slice(0, 10);
@@ -523,7 +575,8 @@ V.agenda = () => {
   ${pas.length ? `<div class="card"><h3>Pasados</h3><div class="list">${pas.map(it).join('')}</div></div>` : ''}`;
 };
 V.facturas = () => {
-  const R = rows('FACTURAS_PENDIENTES'); if (!R.length) return tablaGen('FACTURAS_PENDIENTES', []);
+  const anu = new Set(facturas().filter(x => x.anulada).map(x => x.fiscal));
+  const R = rows('FACTURAS_PENDIENTES').filter(r => !anu.has(f(r, 'N° fiscal'))); if (!R.length) return tablaGen('FACTURAS_PENDIENTES', []);
   const t = S.sub.fac || 'Contado';
   const L = R.filter(r => f(r, 'Tipo') === t).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
   return `<div class="tabs">${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}</div>
@@ -549,15 +602,45 @@ V.import = () => rows('IMPORTACIONES').map(i => `<div class="card"><div class="r
   ${f(i, 'Pendientes') ? `<p style="margin-top:6px">⚠️ ${esc(f(i, 'Pendientes'))}</p>` : ''}</div>`).join('') || '<div class="card"><p class="mu">Sin importaciones</p></div>';
 V.panel = () => {
   if (!S.yo.admin) return '';
-  const P = Object.values(stock()); const G = rows('GASTOS'); const mes = hoy().slice(0, 7);
-  const gm = G.filter(g => String(f(g, 'Fecha')).slice(0, 7) === mes);
+  const P = Object.values(stock()); const G = rows('GASTOS'); const mesAct = hoy().slice(0, 7);
   const pend = rows('TALLER_REGISTROS').filter(r => f(r, 'Pagado') !== 'SI');
-  const fac = rows('FACTURAS_PENDIENTES');
-  return `<div class="g2" style="margin-bottom:12px"><div class="kpi"><span class="mu">Gastos del mes</span><b>${gs(gm.reduce((s, g) => s + num(f(g, 'Monto')), 0))}</b></div>
-  <div class="kpi w"><span class="mu">Pagos taller pendientes</span><b>${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div>
-  <div class="kpi e"><span class="mu">Productos bajo mínimo</span><b>${P.filter(p => p.falta).length}</b></div>
-  <div class="kpi"><span class="mu">Por cobrar (Odoo)</span><b>${fac.length ? gs(fac.reduce((s, r) => s + num(f(r, 'Saldo')), 0)) : '—'}</b></div></div>
-  <div class="card"><p class="mu">Ventas del mes contra la meta de 100 millones, cobranzas vencidas y producción se suman con la sincronización de Odoo.</p></div>`;
+  const F = facturas().filter(x => !x.anulada);
+  const q = S.sub.pq || {}; const anios = [...new Set(F.map(x => x.fecha.slice(0, 4)))].sort().reverse(); const vends = [...new Set(F.map(x => x.vend).filter(Boolean))].sort();
+  const anio = q.anio || anios[0] || hoy().slice(0, 4);
+  const FF = F.filter(x => (!q.vend || x.vend === q.vend) && (!q.tipo || x.tipo === q.tipo));
+  const meses = Array.from({ length: 12 }, (_, i) => anio + '-' + String(i + 1).padStart(2, '0'));
+  const tot = meses.map(m => FF.filter(x => x.fecha.slice(0, 7) === m).reduce((s, x) => s + x.total, 0));
+  const cnt = meses.map(m => FF.filter(x => x.fecha.slice(0, 7) === m).length);
+  const prev = meses.map(m => { const pm = (Number(m.slice(0, 4)) - 1) + m.slice(4); return FF.filter(x => x.fecha.slice(0, 7) === pm).reduce((s, x) => s + x.total, 0); });
+  const ventasMes = F.filter(x => x.fecha.slice(0, 7) === mesAct).reduce((s, x) => s + x.total, 0);
+  const porCobrar = F.filter(x => x.estado === 'Abierta').reduce((s, x) => s + x.saldo, 0);
+  const vencido = F.filter(x => x.estado === 'Abierta' && x.saldo > 0 && (x.vence || x.fecha) < hoy()).reduce((s, x) => s + x.saldo, 0);
+  const max = Math.max(META, ...tot, ...prev, 1) * 1.08;
+  const W_ = 640, H_ = 220, pl = 44, pb = 22, bw = (W_ - pl) / 12;
+  const y = v => H_ - pb - (v / max) * (H_ - pb - 8);
+  const bars = tot.map((v, i) => { const x = pl + i * bw; const hit = v >= META; return `<rect x="${x + bw * .18}" y="${y(v)}" width="${bw * .64}" height="${Math.max(0, H_ - pb - y(v))}" rx="3" fill="${hit ? '#1a1a1a' : 'var(--vi)'}"><title>${mesLbl(meses[i])}: ${gs(v)} (${cnt[i]} facturas)</title></rect>
+    ${q.comp ? `<circle cx="${x + bw / 2}" cy="${y(prev[i])}" r="3.5" fill="var(--mu)"><title>${mesLbl(meses[i]).replace(anio.slice(2), String(anio - 1).slice(2))}: ${gs(prev[i])}</title></circle>` : ''}
+    <text x="${x + bw / 2}" y="${H_ - 6}" text-anchor="middle" font-size="11" fill="var(--mu)">${MESES[i]}</text>`; }).join('');
+  const ticks = [0, .25, .5, .75, 1].map(t => { const v = max / 1.08 * t; return `<line x1="${pl}" x2="${W_}" y1="${y(v)}" y2="${y(v)}" stroke="var(--bd)"/><text x="${pl - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="var(--mu)">${Math.round(v / 1e6)}M</text>`; }).join('');
+  const sel = (id, opts, v, all) => `<select id="${id}">${all ? `<option value="">${all}</option>` : ''}${opts.map(o => `<option ${String(v || '') === String(o) ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  return `<div class="g2" style="margin-bottom:12px">
+  <div class="kpi ${ventasMes >= META ? 'o' : ''}"><span class="mu">Ventas ${mesLbl(mesAct)}</span><b>${gs(ventasMes)}</b><div class="bar" style="margin-top:6px"><i style="width:${Math.min(100, ventasMes / META * 100)}%"></i></div><span class="mu">${Math.round(ventasMes / META * 100)}% de la meta de 100M</span></div>
+  <div class="kpi"><span class="mu">Por cobrar</span><b>${F.length ? gs(porCobrar) : '—'}</b><span class="mu">vencido ${gs(vencido)}</span></div>
+  <div class="kpi"><span class="mu">Gastos ${mesLbl(mesAct)}</span><b>${gs(rows('GASTOS').filter(g => String(f(g, 'Fecha')).slice(0, 7) === mesAct).reduce((s, g) => s + num(f(g, 'Monto')), 0))}</b></div>
+  <div class="kpi ${P.filter(p => p.falta).length ? 'e' : ''}"><span class="mu">Bajo mínimo · pagos taller</span><b>${P.filter(p => p.falta).length} · ${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div></div>
+  <div class="card"><div class="row"><h3 class="sp" style="margin:0">Ventas por mes</h3><span class="mu">sin anuladas</span></div>
+  ${F.length ? `<div class="g3" style="margin:10px 0">${sel('pq_anio', anios, anio)}${sel('pq_vend', vends, q.vend, 'Todos')}${sel('pq_tipo', ['Contado', 'Crédito'], q.tipo, 'Contado y crédito')}</div>
+  <label style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--tx);margin-bottom:6px"><input type="checkbox" id="pq_comp" style="width:auto" ${q.comp ? 'checked' : ''}> Comparar con ${anio - 1}</label>
+  <svg viewBox="0 0 ${W_} ${H_}" width="100%" role="img" aria-label="Ventas por mes ${anio}">${ticks}<line x1="${pl}" x2="${W_}" y1="${y(META)}" y2="${y(META)}" stroke="#1a1a1a" stroke-dasharray="5 4"/><text x="${W_ - 2}" y="${y(META) - 4}" text-anchor="end" font-size="10" fill="var(--tx)">Meta 100M</text>${bars}</svg>
+  <div class="tw" style="margin-top:8px"><table><tr><th>Mes</th><th class="n">Facturas</th><th class="n">Ventas</th>${q.comp ? `<th class="n">${anio - 1}</th>` : ''}<th class="n">% meta</th></tr>
+  ${meses.map((m, i) => tot[i] || prev[i] ? `<tr><td>${mesLbl(m)}</td><td class="n">${cnt[i]}</td><td class="n">${gs(tot[i])}</td>${q.comp ? `<td class="n">${gs(prev[i])}</td>` : ''}<td class="n">${Math.round(tot[i] / META * 100)}%</td></tr>` : '').join('')}
+  <tr><th>Total ${anio}</th><th class="n">${cnt.reduce((a, b) => a + b, 0)}</th><th class="n">${gs(tot.reduce((a, b) => a + b, 0))}</th>${q.comp ? `<th class="n">${gs(prev.reduce((a, b) => a + b, 0))}</th>` : ''}<th></th></tr></table></div>` : '<p class="mu" style="margin-top:8px">Se completa con la sincronización de Odoo.</p>'}</div>
+  <div class="card"><div class="row"><span class="mu sp">Última sincronización con Odoo: ${esc(String(S.data.sync || 'todavía no').replace('T', ' '))}</span><button class="btn sm s" id="psync">Sincronizar ahora</button></div></div>`;
+};
+W.panel = () => {
+  const q = S.sub.pq || (S.sub.pq = {}); const set = (k, v) => { q[k] = v; render(); };
+  if ($('#pq_anio')) { $('#pq_anio').onchange = e => set('anio', e.target.value); $('#pq_vend').onchange = e => set('vend', e.target.value); $('#pq_tipo').onchange = e => set('tipo', e.target.value); $('#pq_comp').onchange = e => set('comp', e.target.checked); }
+  $('#psync').onclick = async () => { $('#psync').disabled = true; toast('Sincronizando con Odoo…'); try { const r = await api('sync'); toast('Listo: ' + r.facturas + ' facturas'); await refresh(true); } catch (e) { toast(e.message); $('#psync').disabled = false; } };
 };
 V.gastos = () => {
   if (!S.yo.admin) return '';

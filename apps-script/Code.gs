@@ -10,7 +10,7 @@ const TOKEN_DAYS = 30;
 // Pestañas que ve todo el equipo
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
-  'FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES'];
+  'FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES'];
 const TABS_ADMIN = ['GASTOS'];
 
 // ───────────────────────── utilidades ─────────────────────────
@@ -164,6 +164,7 @@ const ACTIONS = {
     } catch (e) { d.INFORMES = { h: [], r: [] }; }
     d.USUARIOS = { h: ['Usuario', 'Rol', 'Admin'], r: users_().filter(x => x.activo).map(x => [x.u, x.rol, x.admin ? 'SI' : 'NO']) };
     d.yo = { u: u.u, rol: u.rol, admin: u.admin };
+    d.sync = props_().getProperty('ULTIMA_SYNC') || '';
     d.ts = ahora_();
     return d;
   },
@@ -332,6 +333,21 @@ const ACTIONS = {
     return true;
   },
 
+  // Anulación manual de facturas (solo admin) — regla odoo-anulados, capa 2 compartida
+  anular: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const s = ensureTab_('FACTURAS_ANULADAS', ['ID factura', 'N° fiscal', 'Cliente', 'Marcada por', 'Fecha', 'Motivo']);
+    const t = table_('FACTURAS_ANULADAS'); const i = t.r.findIndex(r => String(r[0]) === String(b.id));
+    if (i >= 0) { s.deleteRow(i + 2); return 'restaurada'; }
+    append_('FACTURAS_ANULADAS', [[b.id, b.fiscal || '', b.cliente || '', u.u, hoy_(), b.motivo || '']]);
+    return 'anulada';
+  },
+
+  sync: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    return syncCore_();
+  },
+
   // Solicitud de compra por faltante (Agente 001 la pasa a Odoo)
   solicitud: function (b, u) {
     append_('SOLICITUDES_COMPRA', [row_('SOLICITUDES_COMPRA', {
@@ -371,4 +387,156 @@ function configurarAlta() {
   salt_();
   users_();
   Logger.log('Código de alta (clave de primer ingreso): ' + code);
+}
+
+// ═════════════════════════ ODOO (sincronización) ═════════════════════════
+// Propiedades del script: ODOO_URL, ODOO_USER, ODOO_PASS (la tipea Dany), ODOO_DB (opcional: se detecta sola)
+const DESDE_FACTURAS = '2025-01-01';
+
+function odooCfg_() {
+  const p = props_();
+  const url = (p.getProperty('ODOO_URL') || 'https://www.uv-trap.com').replace(/\/$/, '');
+  const user = p.getProperty('ODOO_USER') || 'dany022.ia@gmail.com';
+  const pass = p.getProperty('ODOO_PASS');
+  if (!pass) throw new Error('Falta ODOO_PASS en las propiedades del script');
+  let db = p.getProperty('ODOO_DB');
+  if (!db) {
+    const r = rpc_(url, '/web/database/list', {});
+    db = (r || [])[0];
+    if (!db) throw new Error('No se pudo detectar la base de Odoo; cargá ODOO_DB');
+    p.setProperty('ODOO_DB', db);
+  }
+  return { url, user, pass, db };
+}
+function rpc_(url, path, params) {
+  const res = UrlFetchApp.fetch(url + path, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: params, id: Date.now() })
+  });
+  const j = JSON.parse(res.getContentText());
+  if (j.error) throw new Error('Odoo: ' + ((j.error.data && j.error.data.message) || j.error.message));
+  return j.result;
+}
+let ODOO_UID_ = null;
+function odoo_(model, method, args, kwargs) {
+  const c = odooCfg_();
+  if (!ODOO_UID_) {
+    ODOO_UID_ = rpc_(c.url, '/jsonrpc', { service: 'common', method: 'login', args: [c.db, c.user, c.pass] });
+    if (!ODOO_UID_) throw new Error('Odoo rechazó el usuario o la clave');
+  }
+  return rpc_(c.url, '/jsonrpc', { service: 'object', method: 'execute_kw', args: [c.db, ODOO_UID_, c.pass, model, method, args, kwargs || {}] });
+}
+function sread_(model, domain, fields, order, limit) {
+  const out = []; const page = 500; let off = 0;
+  while (true) {
+    const r = odoo_(model, 'search_read', [domain], { fields: fields, order: order || 'id asc', limit: page, offset: off });
+    out.push.apply(out, r); off += page;
+    if (r.length < page || (limit && out.length >= limit)) break;
+  }
+  return out;
+}
+const m2o_ = v => Array.isArray(v) ? v[1] : '';
+const m2oId_ = v => Array.isArray(v) ? v[0] : '';
+const val_ = v => (v === false || v === null || v === undefined) ? '' : v;
+function fiscal_(inv) {
+  const c = [inv.l10n_latam_document_number, inv.numeracion].find(x => x && String(x).toLowerCase() !== 'false');
+  return c || inv.number || '';
+}
+function writeTab_(name, rows) {
+  const s = sh_(name);
+  const h = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0];
+  if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, s.getLastColumn()).clearContent();
+  if (rows.length) s.getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+  return rows.length;
+}
+function ensureTab_(name, headers) {
+  let s = ss_().getSheetByName(name);
+  if (!s) { s = ss_().insertSheet(name); }
+  s.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#ececff');
+  s.setFrozenRows(1);
+  return s;
+}
+function logSync_(origen, tab, filas, res) {
+  try { append_('SYNC_LOG', [[ahora_(), origen, tab, filas, res]]); } catch (e) { }
+}
+
+function sincronizarOdoo() {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try { return syncCore_(); } finally { lock.releaseLock(); }
+}
+function syncCore_() {
+  try {
+    const base = odooCfg_().url;
+    const hoy = hoy_();
+    // ── Facturas de cliente ──
+    const fields = ['id', 'number', 'numeracion', 'l10n_latam_document_number', 'partner_id', 'user_id', 'date_invoice', 'date_due', 'amount_total', 'residual', 'state', 'credito', 'refund_invoice_ids', 'origin'];
+    let invs;
+    try { invs = sread_('account.invoice', [['type', '=', 'out_invoice'], ['state', 'in', ['open', 'paid', 'cancel']], ['date_invoice', '>=', DESDE_FACTURAS]], fields, 'date_invoice asc'); }
+    catch (e) { // por si algún campo personalizado no existe
+      invs = sread_('account.invoice', [['type', '=', 'out_invoice'], ['state', 'in', ['open', 'paid', 'cancel']], ['date_invoice', '>=', DESDE_FACTURAS]], fields.filter(f => f !== 'l10n_latam_document_number'), 'date_invoice asc');
+    }
+    const manual = {}; try { const a = table_('FACTURAS_ANULADAS'); a.r.forEach(r => manual[String(r[0])] = true); } catch (e) { }
+    const est = { open: 'Abierta', paid: 'Pagada', cancel: 'Cancelada' };
+    const link = id => base + '/web#id=' + id + '&model=account.invoice&view_type=form&action=210&menu_id=85';
+    const FH = ['ID', 'N° fiscal', 'Número Odoo', 'Cliente', 'ID cliente', 'Vendedor', 'Fecha', 'Vence', 'Total', 'Saldo', 'Estado', 'Tipo (Contado/Crédito)', 'Anulada (auto)', 'Motivo anulación', 'Origen', 'Link Odoo'];
+    ensureTab_('FACTURAS', FH);
+    const rowsF = invs.map(i => {
+      const refund = Array.isArray(i.refund_invoice_ids) && i.refund_invoice_ids.length > 0;
+      const anu = refund || i.state === 'cancel';
+      return [i.id, fiscal_(i), val_(i.number), m2o_(i.partner_id), m2oId_(i.partner_id), m2o_(i.user_id), val_(i.date_invoice), val_(i.date_due),
+        i.amount_total, i.residual, est[i.state] || i.state, i.credito ? 'Crédito' : 'Contado', anu ? 'SI' : 'NO',
+        refund ? 'Nota de crédito' : (i.state === 'cancel' ? 'Cancelada en Odoo' : ''), val_(i.origin), link(i.id)];
+    });
+    logSync_('Odoo', 'FACTURAS', writeTab_('FACTURAS', rowsF), 'ok');
+
+    // ── Pendientes (contado / crédito) ──
+    const ok = r => r[12] !== 'SI' && !manual[String(r[0])];
+    const pend = rowsF.filter(r => r[10] === 'Abierta' && Number(r[9]) > 0 && ok(r)).map(r => {
+      const venc = r[7] || r[6];
+      const dias = Math.round((new Date(hoy + 'T12:00:00') - new Date(venc + 'T12:00:00')) / 864e5);
+      return [r[2], r[1], r[3], r[5], r[6], venc, dias, r[11], r[8], r[9], r[15]];
+    });
+    logSync_('Odoo', 'FACTURAS_PENDIENTES', writeTab_('FACTURAS_PENDIENTES', pend), 'ok');
+
+    // ── Clientes ──
+    const cli = {};
+    rowsF.filter(ok).forEach(r => {
+      const k = r[4]; if (!k) return;
+      const c = cli[k] || (cli[k] = { n: r[3], deuda: 0, ult: '', monto: 0, fac: '', link: '' });
+      if (r[10] === 'Abierta') c.deuda += Number(r[9]) || 0;
+      if (r[6] >= c.ult) { c.ult = r[6]; c.monto = r[8]; c.fac = r[1]; c.link = r[15]; }
+    });
+    const ids = Object.keys(cli).map(Number);
+    const tel = {};
+    for (let i = 0; i < ids.length; i += 200) {
+      sread_('res.partner', [['id', 'in', ids.slice(i, i + 200)]], ['id', 'name', 'mobile', 'phone', 'child_ids']).forEach(p => tel[p.id] = { t: val_(p.mobile) || val_(p.phone) });
+    }
+    const rowsC = Object.keys(cli).map(k => {
+      const c = cli[k]; const meses = c.ult ? Math.floor((new Date(hoy) - new Date(c.ult)) / (30.44 * 864e5)) : '';
+      return [c.n, '', (tel[k] || {}).t || '', Math.round(c.deuda), c.ult, c.monto, c.fac, meses, c.link];
+    }).sort((a, b) => String(a[0]).localeCompare(b[0]));
+    logSync_('Odoo', 'CLIENTES', writeTab_('CLIENTES', rowsC), 'ok');
+
+    // ── Proveedores (última factura de compra) ──
+    const sup = sread_('account.invoice', [['type', '=', 'in_invoice'], ['state', 'in', ['open', 'paid']]], ['id', 'partner_id', 'date_invoice', 'amount_total'], 'date_invoice desc', 3000);
+    const prov = {};
+    sup.forEach(i => { const k = m2oId_(i.partner_id); if (k && !prov[k]) prov[k] = i; });
+    const pids = Object.keys(prov).map(Number); const pt = {};
+    if (pids.length) sread_('res.partner', [['id', 'in', pids]], ['id', 'mobile', 'phone', 'email']).forEach(p => pt[p.id] = val_(p.mobile) || val_(p.phone));
+    const rowsP = Object.keys(prov).map(k => { const i = prov[k]; return [m2o_(i.partner_id), '', pt[k] || '', val_(i.date_invoice), i.amount_total, link(i.id)]; })
+      .sort((a, b) => String(a[0]).localeCompare(b[0]));
+    logSync_('Odoo', 'PROVEEDORES', writeTab_('PROVEEDORES', rowsP), 'ok');
+
+    props_().setProperty('ULTIMA_SYNC', ahora_());
+    return { facturas: rowsF.length, pendientes: pend.length, clientes: rowsC.length, proveedores: rowsP.length };
+  } catch (e) {
+    logSync_('Odoo', '-', 0, 'ERROR: ' + e.message); throw e;
+  }
+}
+
+// Ejecutar una vez desde el editor: sincroniza ahora y deja la sincronización cada 30 minutos
+function instalarSync() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sincronizarOdoo').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('sincronizarOdoo').timeBased().everyMinutes(30).create();
+  Logger.log(JSON.stringify(sincronizarOdoo()));
 }
