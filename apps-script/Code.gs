@@ -19,7 +19,11 @@ function ss_() { return SpreadsheetApp.getActive() || SpreadsheetApp.openById(SH
 function sh_(n) { const s = ss_().getSheetByName(n); if (!s) throw new Error('Falta la pestaña ' + n); return s; }
 function props_() { return PropertiesService.getScriptProperties(); }
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function fmt_(v) { return (v instanceof Date) ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd') : v; }
+function fmt_(v) {
+  if (!(v instanceof Date)) return v;
+  if (v.getFullYear() < 1901) return Utilities.formatDate(v, TZ, 'HH:mm'); // celdas de hora
+  return Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+}
 function hoy_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
 function ahora_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss"); }
 function uid_(p) { return p + '-' + Utilities.getUuid().slice(0, 8); }
