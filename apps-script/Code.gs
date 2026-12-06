@@ -11,7 +11,7 @@ const TOKEN_DAYS = 30;
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
   'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES'];
-const TABS_ADMIN = ['GASTOS'];
+const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS'];
 
 // ───────────────────────── utilidades ─────────────────────────
 const SHEET_ID = '1QmNBStr5MAYouhojG_NPicB9I18gQIjTt62tazbFx2M';
@@ -348,6 +348,25 @@ const ACTIONS = {
     return syncCore_();
   },
 
+  imagenes: function (b, u) {
+    try { const t = table_('IMAGENES'); const o = {}; t.r.forEach(r => o[r[0]] = r[1]); return o; } catch (e) { return {}; }
+  },
+
+  // Crear producto en Odoo (solo admin)
+  crearProducto: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    if (!b.nombre) throw new Error('Falta el nombre');
+    const ex = odoo_('product.template', 'search_read', [[['name', '=ilike', b.nombre]]], { fields: ['id', 'name'], limit: 1 });
+    if (ex.length) return { id: ex[0].id, existe: true };
+    let categ = false;
+    if (b.categoria) { const c = odoo_('product.category', 'search_read', [[['name', '=', b.categoria]]], { fields: ['id'], limit: 1 }); if (c.length) categ = c[0].id; }
+    const vals = { name: b.nombre, type: b.tipo || 'product', sale_ok: b.venta !== false, purchase_ok: true, list_price: Number(b.precio || 0) };
+    if (categ) vals.categ_id = categ;
+    const tid = odoo_('product.template', 'create', [vals]);
+    const pp = odoo_('product.product', 'search_read', [[['product_tmpl_id', '=', tid]]], { fields: ['id'], limit: 1 });
+    return { id: pp.length ? pp[0].id : '', template: tid };
+  },
+
   // Solicitud de compra por faltante (Agente 001 la pasa a Odoo)
   solicitud: function (b, u) {
     append_('SOLICITUDES_COMPRA', [row_('SOLICITUDES_COMPRA', {
@@ -521,6 +540,14 @@ function syncCore_() {
     }).sort((a, b) => String(a[0]).localeCompare(b[0]));
     logSync_('Odoo', 'CLIENTES', writeTab_('CLIENTES', rowsC), 'ok');
 
+    // ── Líneas de factura (para productos más vendidos) ──
+    const LH = ['ID factura', 'ID producto', 'Producto', 'Cantidad', 'Subtotal (sin IVA)', 'Total'];
+    ensureTab_('FACTURA_LINEAS', LH);
+    const lines = sread_('account.invoice.line', [['invoice_id.type', '=', 'out_invoice'], ['invoice_id.state', 'in', ['open', 'paid']], ['invoice_id.date_invoice', '>=', DESDE_FACTURAS]],
+      ['invoice_id', 'product_id', 'quantity', 'price_subtotal', 'price_total'], 'id asc');
+    const rowsL = lines.filter(l => l.product_id).map(l => [m2oId_(l.invoice_id), m2oId_(l.product_id), m2o_(l.product_id).replace(/^\[[^\]]*\]\s*/, ''), l.quantity, l.price_subtotal, val_(l.price_total) || l.price_subtotal]);
+    logSync_('Odoo', 'FACTURA_LINEAS', writeTab_('FACTURA_LINEAS', rowsL), 'ok');
+
     // ── Proveedores (última factura de compra) ──
     const sup = sread_('account.invoice', [['type', '=', 'in_invoice'], ['state', 'in', ['open', 'paid']]], ['id', 'partner_id', 'date_invoice', 'amount_total'], 'date_invoice desc', 3000);
     const prov = {};
@@ -532,10 +559,32 @@ function syncCore_() {
     logSync_('Odoo', 'PROVEEDORES', writeTab_('PROVEEDORES', rowsP), 'ok');
 
     props_().setProperty('ULTIMA_SYNC', ahora_());
-    return { facturas: rowsF.length, pendientes: pend.length, clientes: rowsC.length, proveedores: rowsP.length };
+    try { if (!props_().getProperty('IMG_SYNC') || props_().getProperty('IMG_SYNC') < hoy) syncImagenes_(); } catch (e) { logSync_('Odoo', 'IMAGENES', 0, 'ERROR: ' + e.message); }
+    return { facturas: rowsF.length, pendientes: pend.length, clientes: rowsC.length, proveedores: rowsP.length, lineas: rowsL.length };
   } catch (e) {
     logSync_('Odoo', '-', 0, 'ERROR: ' + e.message); throw e;
   }
+}
+
+// Miniaturas de productos (Odoo image_small) en la pestaña IMAGENES — una vez por día
+function syncImagenes_() {
+  const ids = {};
+  try { const p = table_('PRODUCTOS'); const i = ci_(p.h, 'ID Odoo'); p.r.forEach(r => { if (r[i]) ids[Number(r[i])] = 1; }); } catch (e) { }
+  try {
+    const l = table_('FACTURA_LINEAS'); const tot = {};
+    l.r.forEach(r => tot[r[1]] = (tot[r[1]] || 0) + Number(r[4] || 0));
+    Object.keys(tot).sort((a, b) => tot[b] - tot[a]).slice(0, 40).forEach(k => ids[Number(k)] = 1);
+  } catch (e) { }
+  const list = Object.keys(ids).map(Number).filter(Boolean);
+  const rows = [];
+  for (let i = 0; i < list.length; i += 40) {
+    sread_('product.product', [['id', 'in', list.slice(i, i + 40)]], ['id', 'image_small']).forEach(p => { if (p.image_small) rows.push([p.id, String(p.image_small)]); });
+  }
+  ensureTab_('IMAGENES', ['ID producto', 'Imagen (base64)']);
+  writeTab_('IMAGENES', rows);
+  props_().setProperty('IMG_SYNC', hoy_());
+  logSync_('Odoo', 'IMAGENES', rows.length, 'ok');
+  return rows.length;
 }
 
 // Ejecutar una vez desde el editor: sincroniza ahora y deja la sincronización cada 30 minutos

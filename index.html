@@ -63,6 +63,11 @@ td.n,th.n{text-align:right;white-space:nowrap}
 pre{white-space:pre-wrap;font-size:13px;background:var(--bg);padding:12px;border-radius:10px}
 .more a{display:flex;align-items:center;gap:10px;padding:12px 4px;border-top:1px solid var(--bd);color:var(--tx);text-decoration:none}
 .more a:first-child{border-top:0}
+.th{width:34px;height:34px;border-radius:8px;object-fit:cover;background:#fff;border:1px solid var(--bd);flex:none;vertical-align:middle}
+.th.ph{display:inline-flex;align-items:center;justify-content:center;color:var(--mu);font-size:15px}
+.pr{display:flex;align-items:center;gap:8px}
+.hb{height:10px;border-radius:99px;background:var(--vi);display:block}
+.al{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--bd)}.al:first-child{border-top:0}
 </style>
 </head>
 <body>
@@ -96,13 +101,22 @@ async function api(a, body = {}) {
 function rows(tab) { const t = S.data?.[tab]; if (!t || !t.h) return []; return t.r.map(r => { const o = {}; t.h.forEach((h, i) => o[h] = r[i]); return o; }); }
 function f(o, pre) { const k = Object.keys(o).find(k => k === pre) || Object.keys(o).find(k => k.indexOf(pre) === 0); return k ? o[k] : ''; }
 
+// ─── Imágenes de productos (miniaturas de Odoo) ───
+let IMG = ls.get('uvt_img') || {};
+async function loadImgs() {
+  const st = ls.get('uvt_img_d');
+  if (st === hoy() && Object.keys(IMG).length) return;
+  try { IMG = await api('imagenes'); ls.set('uvt_img', IMG); ls.set('uvt_img_d', hoy()); render(); } catch (e) { }
+}
+function thumb(id, cls) { const b = IMG[String(id)]; return b ? `<img class="th ${cls || ''}" src="data:image/png;base64,${b}" alt="">` : `<span class="th ph ${cls || ''}">📦</span>`; }
+
 // ─── Estado ───
 const S = { tok: ls.get(LS.tok), yo: ls.get(LS.yo), data: ls.get(LS.data), view: 'inicio', sub: {}, busy: false };
 
 async function refresh(silent) {
   try {
     const d = await api('data');
-    S.data = d; S.yo = d.yo; ls.set(LS.data, d); ls.set(LS.yo, d.yo);
+    S.data = d; S.yo = d.yo; ls.set(LS.data, d); ls.set(LS.yo, d.yo); loadImgs();
     if (!silent) toast('Datos actualizados');
     render();
   } catch (e) { if (!silent) toast(e.message); }
@@ -208,12 +222,12 @@ V.inicio = () => {
   const pend = rows('TALLER_REGISTROS').filter(r => f(r, 'Pagado') !== 'SI');
   const ped = rows('CHAPAS_PEDIDOS').filter(p => f(p, 'Estado') === 'Activo');
   const ag = rows('AGENDA').filter(a => String(f(a, 'Fecha')) >= hoy() && f(a, 'Estado') !== 'Hecho').sort((a, b) => String(f(a, 'Fecha') + f(a, 'Hora')).localeCompare(f(b, 'Fecha') + f(b, 'Hora'))).slice(0, 5);
-  const trampas = P.filter(p => p.cat === 'Producto Terminado' && /UV ?15W|UV30/.test(p.nombre));
+  const trampas = P.filter(p => p.cat === 'Producto Terminado' && p.usar === 'SI' && /UV ?15W|UV30/.test(p.nombre));
   return `<div class="g3" style="margin-bottom:12px">
     <div class="kpi ${falt.length ? 'e' : 'o'}"><span class="mu">Bajo mínimo</span><b>${falt.length}</b></div>
     <div class="kpi ${pend.length ? 'w' : ''}"><span class="mu">Pagos taller pend.</span><b>${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div>
     <div class="kpi"><span class="mu">Pedidos chapas</span><b>${ped.length}</b></div></div>
-  <div class="card"><h3>Trampas terminadas</h3><div class="list">${trampas.map(p => `<div class="row"><span class="sp">${esc(p.nombre)}</span><b>${fmt(p.total)}</b></div>`).join('') || '<p class="mu">Sin datos</p>'}</div></div>
+  <div class="card"><h3>Trampas terminadas</h3><div class="list">${trampas.map(p => `<div class="row">${thumb(p.id)}<span class="sp">${esc(p.nombre)}</span><b>${fmt(p.total)}</b></div>`).join('') || '<p class="mu">Sin datos</p>'}</div></div>
   <div class="card"><h3>Próximo en la agenda</h3><div class="list">${ag.map(a => `<div><b>${fD(f(a, 'Fecha'))} ${esc(f(a, 'Hora'))}</b> · ${esc(f(a, 'Título'))}</div>`).join('') || '<p class="mu">Nada agendado</p>'}</div></div>
   ${falt.length ? `<div class="card"><h3>Faltantes</h3><div class="list">${falt.slice(0, 8).map(p => `<div class="row"><span class="sp">${esc(p.nombre)}</span><span class="tag e">${fmt(p.total)} / ${fmt(p.min)}</span></div>`).join('')}</div><br><button class="btn s sm" data-go="inv">Ver inventario</button></div>` : ''}
   <p class="mu" style="text-align:center">Actualizado ${esc(String(S.data.ts || '').replace('T', ' '))}</p>`;
@@ -236,7 +250,7 @@ INV.stock = () => {
     const L = P.filter(p => (p.cat || 'Otro') === c && (!q || p.nombre.toLowerCase().includes(q))).sort((a, b) => a.nombre.localeCompare(b.nombre));
     if (!L.length) return '';
     return `<div class="card"><h3>${esc(c)}</h3><div class="tw"><table><tr><th>Producto</th>${locs.map(l => `<th class="n">${l === 'Por asignar' ? 'S/ubic.' : l}</th>`).join('')}<th class="n">Total</th><th class="n">Mín.</th></tr>
-    ${L.map(p => `<tr><td>${esc(p.nombre)}${p.entrante ? ` <span class="tag">+${fmt(p.entrante)} en camino</span>` : ''}${p.usar === 'REVISAR' ? ' <span class="tag w">revisar</span>' : ''}</td>${locs.map(l => `<td class="n">${p.loc[l] !== undefined ? fmt(p.loc[l]) : ''}</td>`).join('')}<td class="n"><b>${fmt(p.total)}</b></td><td class="n">${p.min ? `<span class="tag ${p.falta ? 'e' : 'o'}">${fmt(p.min)}</span>` : ''}</td></tr>`).join('')}</table></div></div>`;
+    ${L.map(p => `<tr><td><span class="pr">${thumb(p.id)}<span>${esc(p.nombre)}${p.entrante ? ` <span class="tag">+${fmt(p.entrante)} en camino</span>` : ''}${p.usar === 'REVISAR' ? ' <span class="tag w">revisar</span>' : ''}</span></span></td>${locs.map(l => `<td class="n">${p.loc[l] !== undefined ? fmt(p.loc[l]) : ''}</td>`).join('')}<td class="n"><b>${fmt(p.total)}</b></td><td class="n">${p.min ? `<span class="tag ${p.falta ? 'e' : 'o'}">${fmt(p.min)}</span>` : ''}</td></tr>`).join('')}</table></div></div>`;
   }).join('');
 };
 INV.falt = () => {
@@ -602,6 +616,49 @@ V.import = () => rows('IMPORTACIONES').map(i => `<div class="card"><div class="r
   <p class="mu">${esc(f(i, 'Proveedor'))} · ${esc(f(i, 'Origen'))}${f(i, 'Cantidad') ? ' · ' + fmt(f(i, 'Cantidad')) + ' u.' : ''}${f(i, 'Monto USD') ? ' · USD ' + fmt(f(i, 'Monto USD')) : ''}</p>
   <p class="mu">Forwarder: ${esc(f(i, 'Forwarder'))}${f(i, 'ETD') ? ' · ETD ' + fD(f(i, 'ETD')) : ''}${f(i, 'Llegada') ? ' · llegada ' + esc(f(i, 'Llegada')) : ''}</p>
   ${f(i, 'Pendientes') ? `<p style="margin-top:6px">⚠️ ${esc(f(i, 'Pendientes'))}</p>` : ''}</div>`).join('') || '<div class="card"><p class="mu">Sin importaciones</p></div>';
+
+function panelExtra() {
+  const F = facturas().filter(x => !x.anulada); const mes = hoy().slice(0, 7), anio = hoy().slice(0, 4);
+  const q = S.sub.pq || {}; const per = q.per || 'mes';
+  const enPer = x => per === 'mes' ? x.fecha.slice(0, 7) === mes : x.fecha.slice(0, 4) === anio;
+  const perLbl = per === 'mes' ? mesLbl(mes) : anio;
+  const tabsPer = `<div class="tabs" style="margin:0 0 8px">${[['mes', 'Este mes'], ['anio', 'Este año']].map(([k, l]) => `<button data-per="${k}" class="${per === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  // C) Top clientes
+  const cl = {}; F.filter(enPer).forEach(x => { const c = cl[x.cliente] || (cl[x.cliente] = { t: 0, n: 0 }); c.t += x.total; c.n++; });
+  const topC = Object.entries(cl).sort((a, b) => b[1].t - a[1].t).slice(0, 10); const maxC = topC.length ? topC[0][1].t : 1;
+  // D) Productos más vendidos
+  const ok = new Set(F.filter(enPer).map(x => x.id));
+  const pr = {}; rows('FACTURA_LINEAS').forEach(l => { const fid = String(f(l, 'ID factura')); if (!ok.has(fid)) return; const k = String(f(l, 'ID producto')); const o = pr[k] || (pr[k] = { n: f(l, 'Producto'), q: 0, t: 0 }); o.q += num(f(l, 'Cantidad')); o.t += num(f(l, 'Total')); });
+  const topP = Object.entries(pr).sort((a, b) => b[1].t - a[1].t).slice(0, 10); const maxP = topP.length ? topP[0][1].t : 1;
+  // G) Producción del mes + stock terminado
+  const prod = {}; rows('TALLER_REGISTROS').filter(r => String(f(r, 'Fecha')).slice(0, 7) === mes && String(f(r, 'Etapa'))[0] === '4').forEach(r => prod[f(r, 'Producto')] = (prod[f(r, 'Producto')] || 0) + num(f(r, 'Cantidad')));
+  const ST = Object.values(stock()).filter(p => p.cat === 'Producto Terminado' && p.usar === 'SI');
+  // H) Alertas
+  const al = [];
+  pedidosCh().filter(p => p.estado === 'Activo' && p.rest !== null && p.rest <= 5 && p.falt > 0).forEach(p => al.push(['🧱', `Chapas ANDIAMO · ${esc(p.nombre)}: faltan ${p.falt}`, p.rest < 0 ? `${-p.rest} días de atraso` : `vence en ${p.rest} días`, p.rest < 0 ? 'e' : 'w']));
+  rows('IMPORTACIONES').filter(i => !/^Recibido/i.test(f(i, 'Estado'))).forEach(i => al.push(['🚢', `${esc(f(i, 'Producto'))}`, `${esc(f(i, 'Estado'))}${f(i, 'Pendientes') ? ' · ' + esc(f(i, 'Pendientes')) : ''}`, /SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w']));
+  const lim = new Date(); lim.setDate(lim.getDate() + 7); const limS = lim.toISOString().slice(0, 10); const c0 = corte();
+  const venc = F.filter(x => x.tipo === 'Crédito' && x.estado === 'Abierta' && x.saldo > 0 && x.vence >= hoy() && x.vence <= limS && (!c0 || x.fecha >= c0));
+  if (venc.length) al.push(['💳', `${venc.length} factura${venc.length > 1 ? 's' : ''} a crédito vencen esta semana`, gs(venc.reduce((s, x) => s + x.saldo, 0)) + ' · ' + venc.slice(0, 4).map(x => esc(x.cliente)).join(', '), 'w']);
+  const falt = Object.values(stock()).filter(p => p.falta && p.usar !== 'NO'); if (falt.length) al.push(['📦', `${falt.length} insumos bajo el mínimo`, falt.slice(0, 5).map(p => esc(p.nombre)).join(', '), 'e']);
+  // I) Gastos por categoría + resultado
+  const G = rows('GASTOS').filter(g => String(f(g, 'Fecha')).slice(0, 7) === mes); const gc = {}; G.forEach(g => { const k = f(g, 'Categoría') || 'Otros'; gc[k] = (gc[k] || 0) + num(f(g, 'Monto')); });
+  const gTot = Object.values(gc).reduce((a, b) => a + b, 0); const gMax = Math.max(1, ...Object.values(gc));
+  const okMes = new Set(F.filter(x => x.fecha.slice(0, 7) === mes).map(x => x.id));
+  const ventasSinIva = rows('FACTURA_LINEAS').filter(l => okMes.has(String(f(l, 'ID factura')))).reduce((s, l) => s + num(f(l, 'Subtotal')), 0);
+  const bar = (v, m) => `<span class="hb" style="width:${Math.max(2, v / m * 100)}%"></span>`;
+  return `
+  <div class="card"><h3>⚠️ Alertas</h3>${al.length ? al.map(([i, t, d, c]) => `<div class="al"><span style="font-size:18px">${i}</span><div class="sp"><b>${t}</b><br><span class="mu">${d}</span></div><span class="tag ${c}">${c === 'e' ? 'urgente' : 'atención'}</span></div>`).join('') : '<p class="mu">Todo en orden.</p>'}</div>
+  <div class="card"><h3>👥 Top clientes · ${perLbl}</h3>${tabsPer}${topC.map(([n, c], i) => `<div style="margin:8px 0"><div class="row"><span class="sp">${i + 1}. ${esc(n)}</span><b>${gs(c.t)}</b></div>${bar(c.t, maxC)}<span class="mu">${c.n} factura${c.n > 1 ? 's' : ''}</span></div>`).join('') || '<p class="mu">Sin ventas en el período.</p>'}</div>
+  <div class="card"><h3>🏆 Productos más vendidos · ${perLbl}</h3>${tabsPer}${topP.map(([id, o], i) => `<div class="row" style="margin:8px 0;flex-wrap:nowrap">${thumb(id)}<div class="sp" style="min-width:0"><div class="row"><span class="sp">${i + 1}. ${esc(o.n)}</span><b>${gs(o.t)}</b></div>${bar(o.t, maxP)}<span class="mu">${fmt(o.q)} unidades</span></div></div>`).join('') || '<p class="mu">Sin ventas en el período.</p>'}</div>
+  <div class="card"><h3>🛠️ Producción y stock listo · ${mesLbl(mes)}</h3><table><tr><th>Producto</th><th class="n">Terminadas en el mes</th><th class="n">Stock</th></tr>
+  ${ST.map(p => `<tr><td><span class="pr">${thumb(p.id)}${esc(p.nombre)}</span></td><td class="n">${fmt(prod[p.nombre] || 0)}</td><td class="n"><b>${fmt(p.total)}</b></td></tr>`).join('')}</table></div>
+  <div class="card"><h3>💸 Gastos y resultado · ${mesLbl(mes)}</h3>
+  ${Object.entries(gc).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div style="margin:6px 0"><div class="row"><span class="sp">${esc(k)}</span><b>${gs(v)}</b></div>${bar(v, gMax)}</div>`).join('') || '<p class="mu">Todavía no hay gastos cargados este mes.</p>'}
+  <table style="margin-top:10px"><tr><td>Ventas del mes sin IVA</td><td class="n">${gs(ventasSinIva)}</td></tr><tr><td>− Gastos registrados</td><td class="n">${gs(gTot)}</td></tr><tr><th>Resultado aproximado</th><th class="n">${gs(ventasSinIva - gTot)}</th></tr></table>
+  <p class="mu" style="margin-top:6px">Aproximado: no incluye costo de mercadería ni gastos que no estén cargados en la app.</p></div>`;
+}
+
 V.panel = () => {
   if (!S.yo.admin) return '';
   const P = Object.values(stock()); const G = rows('GASTOS'); const mesAct = hoy().slice(0, 7);
@@ -639,11 +696,13 @@ V.panel = () => {
   <div class="tw" style="margin-top:8px"><table><tr><th>Mes</th><th class="n">Facturas</th><th class="n">Ventas</th>${q.comp ? `<th class="n">${anio - 1}</th>` : ''}<th class="n">% meta</th></tr>
   ${meses.map((m, i) => tot[i] || prev[i] ? `<tr><td>${mesLbl(m)}</td><td class="n">${cnt[i]}</td><td class="n">${gs(tot[i])}</td>${q.comp ? `<td class="n">${gs(prev[i])}</td>` : ''}<td class="n">${Math.round(tot[i] / META * 100)}%</td></tr>` : '').join('')}
   <tr><th>Total ${anio}</th><th class="n">${cnt.reduce((a, b) => a + b, 0)}</th><th class="n">${gs(tot.reduce((a, b) => a + b, 0))}</th>${q.comp ? `<th class="n">${gs(prev.reduce((a, b) => a + b, 0))}</th>` : ''}<th></th></tr></table></div>` : '<p class="mu" style="margin-top:8px">Se completa con la sincronización de Odoo.</p>'}</div>
+  ${F.length ? panelExtra() : ''}
   <div class="card"><div class="row"><span class="mu sp">Última sincronización con Odoo: ${esc(String(S.data.sync || 'todavía no').replace('T', ' '))}</span><button class="btn sm s" id="psync">Sincronizar ahora</button></div></div>`;
 };
 W.panel = () => {
   const q = S.sub.pq || (S.sub.pq = {}); const set = (k, v) => { q[k] = v; render(); };
   if ($('#pq_anio')) { $('#pq_anio').onchange = e => set('anio', e.target.value); $('#pq_vend').onchange = e => set('vend', e.target.value); $('#pq_tipo').onchange = e => set('tipo', e.target.value); $('#pq_comp').onchange = e => set('comp', e.target.checked); }
+  document.querySelectorAll('[data-per]').forEach(b => b.onclick = () => set('per', b.dataset.per));
   $('#psync').onclick = async () => { $('#psync').disabled = true; toast('Sincronizando con Odoo…'); try { const r = await api('sync'); toast('Listo: ' + r.facturas + ' facturas'); await refresh(true); } catch (e) { toast(e.message); $('#psync').disabled = false; } };
 };
 V.gastos = () => {
