@@ -529,6 +529,9 @@ function facturas() {
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const mesLbl = k => MESES[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(2, 4);
 const META = 100000000;
+// Productos que se suman como uno solo en los reportes (Dany 06/12: láminas negra y amarilla)
+const ALIAS = { '34': ['33', 'Lámina Adhesiva (negra o amarilla)'] };
+const ALIAS_N = { '33': 'Lámina Adhesiva (negra o amarilla)' };
 const corte = () => { const r = rows('CONFIG').find(c => f(c, 'Clave') === 'fecha_corte_cobranzas'); return r ? String(f(r, 'Valor')).slice(0, 10) : ''; };
 
 // ─── Más ───
@@ -628,7 +631,7 @@ function panelExtra() {
   const topC = Object.entries(cl).sort((a, b) => b[1].t - a[1].t).slice(0, 10); const maxC = topC.length ? topC[0][1].t : 1;
   // D) Productos más vendidos
   const ok = new Set(F.filter(enPer).map(x => x.id));
-  const pr = {}; rows('FACTURA_LINEAS').forEach(l => { const fid = String(f(l, 'ID factura')); if (!ok.has(fid)) return; const k = String(f(l, 'ID producto')); const o = pr[k] || (pr[k] = { n: f(l, 'Producto'), q: 0, t: 0 }); o.q += num(f(l, 'Cantidad')); o.t += num(f(l, 'Total')); });
+  const pr = {}; rows('FACTURA_LINEAS').forEach(l => { const fid = String(f(l, 'ID factura')); if (!ok.has(fid)) return; let k = String(f(l, 'ID producto')); let nm = f(l, 'Producto'); if (ALIAS[k]) { nm = ALIAS[k][1]; k = ALIAS[k][0]; } else if (ALIAS_N[k]) nm = ALIAS_N[k]; const o = pr[k] || (pr[k] = { n: nm, q: 0, t: 0 }); o.q += num(f(l, 'Cantidad')); o.t += num(f(l, 'Total')); });
   const topP = Object.entries(pr).sort((a, b) => b[1].t - a[1].t).slice(0, 10); const maxP = topP.length ? topP[0][1].t : 1;
   // G) Producción del mes + stock terminado
   const prod = {}; rows('TALLER_REGISTROS').filter(r => String(f(r, 'Fecha')).slice(0, 7) === mes && String(f(r, 'Etapa'))[0] === '4').forEach(r => prod[f(r, 'Producto')] = (prod[f(r, 'Producto')] || 0) + num(f(r, 'Cantidad')));
