@@ -105,8 +105,8 @@ function f(o, pre) { const k = Object.keys(o).find(k => k === pre) || Object.key
 let IMG = ls.get('uvt_img') || {};
 async function loadImgs() {
   const st = ls.get('uvt_img_d');
-  if (st === hoy() && Object.keys(IMG).length) return;
-  try { IMG = await api('imagenes'); ls.set('uvt_img', IMG); ls.set('uvt_img_d', hoy()); render(); } catch (e) { }
+  if (st === hoy() + 'b' && Object.keys(IMG).length) return;
+  try { IMG = await api('imagenes'); ls.set('uvt_img', IMG); ls.set('uvt_img_d', hoy() + 'b'); render(); } catch (e) { }
 }
 function thumb(id, cls) { const b = IMG[String(id)]; return b ? `<img class="th ${cls || ''}" src="data:image/png;base64,${b}" alt="">` : `<span class="th ph ${cls || ''}">📦</span>`; }
 
