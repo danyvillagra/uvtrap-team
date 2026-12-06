@@ -44,6 +44,7 @@ textarea{min-height:60px}
 .kpi b{display:block;font-size:22px}
 .kpi.w{background:var(--wal);border-color:transparent}.kpi.e{background:var(--erl);border-color:transparent}.kpi.o{background:var(--okl);border-color:transparent}
 .tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--acl);color:var(--acd)}
+.btn.wa{background:#1faa55;color:#fff}.card.cheque{background:#fff7e0}.card.incob{background:var(--erl)}.card.incob .sal,.card.nosuma .sal{text-decoration:line-through;opacity:.6}.coms{font-size:12.5px;margin:8px 0}.coms div{padding:6px 0;border-bottom:1px solid var(--bd)}
 .tag.w{background:var(--wal);color:var(--wa)}.tag.e{background:var(--erl);color:var(--er)}.tag.o{background:var(--okl);color:var(--ok)}
 .list>div{padding:10px 0;border-top:1px solid var(--bd)}.list>div:first-child{border-top:0}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -256,12 +257,12 @@ INV.stock = () => {
 INV.falt = () => {
   const P = Object.values(stock()).filter(p => p.falta && p.usar !== 'NO');
   const sol = rows('SOLICITUDES_COMPRA');
-  return `<div class="card"><p class="mu">Stock + lo que viene en camino, por debajo del mínimo. "Pedir presupuesto" deja la solicitud para que Agente 001 la cree en Odoo.</p></div>` +
+  return `<div class="card"><p class="mu">Stock + lo que viene en camino, por debajo del mínimo. "Pedir presupuesto" crea el presupuesto en borrador en Odoo con el último proveedor y precio de compra.</p></div>` +
     (P.map(p => {
       const ya = sol.find(s => String(f(s, 'ID Odoo')) === String(p.id) && f(s, 'Estado') !== 'Recibido' && f(s, 'Estado') !== 'Cancelado');
       return `<div class="card"><div class="row"><b class="sp">${esc(p.nombre)}</b>${p.origen ? `<span class="tag w">${esc(p.origen)} · ${p.rep} días</span>` : ''}</div>
       <p class="mu">Stock ${fmt(p.total)} · en camino ${fmt(p.entrante)} · mínimo ${fmt(p.min)} · faltan ${fmt(p.min - p.total - p.entrante)}</p>
-      ${ya ? `<span class="tag">Solicitud ${esc(f(ya, 'Estado'))} · ${fD(f(ya, 'Fecha'))}</span>` : `<br><button class="btn sm" data-sol="${esc(p.k)}">Pedir presupuesto</button>`}</div>`;
+      ${ya ? `${comBtn('COMPRA', f(ya, 'Pedido Odoo') || p.id, p.nombre)} <span class="tag">${f(ya, 'Pedido Odoo') ? esc(f(ya, 'Pedido Odoo')) + ' · ' + esc(f(ya, 'Proveedor')) + ' · ' : 'Solicitud '}${esc(f(ya, 'Estado'))} · ${fD(f(ya, 'Fecha'))}</span>` : `<br><button class="btn sm" data-sol="${esc(p.k)}">Pedir presupuesto</button>`}</div>`;
     }).join('') || '<div class="card"><p>✅ Nada por debajo del mínimo.</p></div>');
 };
 INV.mov = () => {
@@ -290,14 +291,14 @@ INV.hist = () => {
   return `<div class="card"><h3>Últimos movimientos</h3><div class="tw"><table><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th class="n">Cant.</th><th>De → A</th><th>Usuario</th></tr>
   ${M.map(m => `<tr><td>${fD(f(m, 'Fecha'))}</td><td>${esc(f(m, 'Producto'))}</td><td>${esc(f(m, 'Tipo'))}</td><td class="n">${fmt(f(m, 'Cantidad'))}</td><td>${esc(f(m, 'Desde'))} → ${esc(f(m, 'Hacia'))}</td><td>${esc(f(m, 'Usuario'))}</td></tr>`).join('') || '<tr><td colspan="6" class="mu">Sin movimientos todavía</td></tr>'}</table></div></div>`;
 };
-W.inv = () => {
+W.inv = () => { wireComs();
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.sub.inv = b.dataset.t; render(); });
   const q = $('#q'); if (q) q.oninput = () => { S.sub.q = q.value; const pos = q.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   const P = stock();
   document.querySelectorAll('[data-sol]').forEach(b => b.onclick = async () => {
     const p = P[b.dataset.sol]; const cant = prompt('Cantidad a pedir para ' + p.nombre, Math.ceil(p.min - p.total - p.entrante));
     if (!cant) return; b.disabled = true;
-    try { await api('solicitud', { id: p.id, producto: p.nombre, actual: p.total, min: p.min, cant }); toast('Solicitud registrada'); refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
+    try { const r = await api('solicitud', { id: p.id, producto: p.nombre, actual: p.total, min: p.min, cant }); toast(r && r.po ? 'Presupuesto ' + r.po + ' creado en Odoo (' + r.prov + ')' : 'Solicitud registrada. ' + ((r && r.com) || '')); refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
   });
   const mb = $('#mb'); if (mb) mb.onclick = async () => {
     const p = P[$('#mp').value]; const t = $('#mt').value;
@@ -516,6 +517,39 @@ function modal(html, wire) { const o = document.createElement('div'); o.classNam
 function closeModal() { $('#ov')?.remove(); }
 
 
+
+// ─── Gestión y comentarios (botones como el tablero de Cobranzas) ───
+function gest(mod, ref) { const g = rows('GESTION').find(r => f(r, 'Módulo') === mod && String(f(r, 'Referencia')) === String(ref)); return g ? { cheque: f(g, 'Cheque') === 'SI', excluir: f(g, 'No suma') === 'SI', incob: f(g, 'Incobrable') === 'SI', com: f(g, 'Comentario'), por: f(g, 'Actualizado por'), fecha: f(g, 'Fecha') } : {}; }
+const gExcl = (mod, ref) => { const g = gest(mod, ref); return !!(g.excluir || g.incob); };
+function coms(mod, ref) { return rows('COMENTARIOS').filter(c => f(c, 'Módulo') === mod && String(f(c, 'Referencia')) === String(ref)).reverse(); }
+function comsHtml(L) { return L.length ? `<div class="coms">${L.map(c => `<div><b>${esc(f(c, 'Usuario'))}</b> <span class="mu">${esc(String(f(c, 'Fecha')).replace('T', ' ').slice(0, 16))}</span><br>${esc(f(c, 'Comentario'))}</div>`).join('')}</div>` : '<p class="mu">Sin comentarios todavía.</p>'; }
+function telWa(p) { if (!p) return ''; let c = String(p).replace(/\D/g, ''); if (c.length < 7) return ''; if (c.startsWith('0')) c = '595' + c.slice(1); if (!c.startsWith('595')) c = '595' + c; return c.length >= 11 ? c : ''; }
+function waBtn(tel, msg, lbl) { const t = telWa(tel); return t ? `<a class="btn wa sm" href="https://wa.me/${t}${msg ? '?text=' + encodeURIComponent(msg) : ''}" target="_blank" rel="noopener">WhatsApp${lbl ? ' ' + esc(lbl) : ''}</a>` : ''; }
+function comBtn(mod, ref, det) { const n = coms(mod, ref).length; return `<button class="btn g sm" data-com="${esc(mod)}|${esc(ref)}" data-det="${esc(det || '')}">💬${n ? ' ' + n : ' Comentar'}</button>`; }
+function wireComs() {
+  document.querySelectorAll('[data-com]').forEach(b => b.onclick = () => {
+    const [mod, ref] = b.dataset.com.split('|'); const det = b.dataset.det;
+    modal(`<h3>${esc(det || ref)}</h3>${comsHtml(coms(mod, ref))}<label>Nuevo comentario</label><textarea id="cm_t" rows="3"></textarea><br><button class="btn" id="cm_s" style="width:100%">Guardar comentario</button>`, () => {
+      $('#cm_s').onclick = async () => { const com = $('#cm_t').value.trim(); if (!com) return toast('Escribí el comentario'); $('#cm_s').disabled = true; try { await api('comentar', { mod, ref, det, com }); closeModal(); toast('Comentario guardado'); await refresh(true); } catch (e) { toast(e.message); $('#cm_s').disabled = false; } };
+    });
+  });
+  document.querySelectorAll('[data-gest]').forEach(b => b.onclick = () => {
+    const [mod, ref] = b.dataset.gest.split('|'); const det = b.dataset.det; const g = gest(mod, ref);
+    const adm = S.yo.admin ? `<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="gs_x" style="width:auto" ${g.excluir ? 'checked' : ''}> <span><b>No sumar al total</b><br><span class="mu">Queda marcada y su saldo no suma en cobranzas ni en el panel.</span></span></label>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="gs_i" style="width:auto" ${g.incob ? 'checked' : ''}> <span><b style="color:var(--er)">Incobrable</b><br><span class="mu">Tachada y siempre fuera del total.</span></span></label>` : '';
+    modal(`<h3>Gestión · ${esc(det || ref)}</h3>${comsHtml(coms(mod, ref))}<label>Comentario</label><textarea id="gs_t" rows="3" placeholder="Ej.: paga el viernes con cheque, número desconectado, pidió nota de crédito…"></textarea>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="gs_c" style="width:auto" ${g.cheque ? 'checked' : ''}> <b>Cobrado con cheque diferido</b></label>${adm}
+      <br><button class="btn" id="gs_s" style="width:100%">Guardar</button>`, () => {
+      $('#gs_s').onclick = async () => {
+        const body = { mod, ref, det, com: $('#gs_t').value.trim(), cheque: $('#gs_c').checked };
+        if (S.yo.admin) { body.excluir = $('#gs_x').checked; body.incobrable = $('#gs_i').checked; }
+        $('#gs_s').disabled = true; try { await api('gestion', body); closeModal(); toast('Guardado'); await refresh(true); } catch (e) { toast(e.message); $('#gs_s').disabled = false; }
+      };
+    });
+  });
+}
+const telCliente = n => { const c = rows('CLIENTES').find(r => f(r, 'Cliente') === n); return c ? f(c, 'Teléfono') : ''; };
+
 // ─── Facturas (regla odoo-anulados: auto = nota de crédito o cancelada; manual = FACTURAS_ANULADAS) ───
 function anuladasManual() { const m = {}; rows('FACTURAS_ANULADAS').forEach(a => m[String(f(a, 'ID factura'))] = f(a, 'Motivo') || 'Marcada manualmente'); return m; }
 function facturas() {
@@ -538,7 +572,7 @@ const corte = () => { const r = rows('CONFIG').find(c => f(c, 'Clave') === 'fech
 const MAS = [
   ['consulta', '🔎', 'Consulta de facturas'], ['agenda', '📅', 'Agenda'], ['facturas', '🧾', 'Facturas pendientes'], ['clientes', '👥', 'Guía de clientes'], ['proveedores', '🏭', 'Guía de proveedores'],
   ['ventas', '🚚', 'Ventas y logística'], ['st', '🔧', 'Servicio técnico'], ['import', '🚢', 'Importaciones'], ['comisiones', '💰', 'Comisiones'],
-  ['panel', '📊', 'Panel principal', 1], ['gastos', '💸', 'Gastos', 1], ['usuarios', '🔑', 'Usuarios y claves', 1], ['cuenta', '🙋', 'Mi cuenta']];
+  ['panel', '📊', 'Panel principal', 1], ['gastos', '💸', 'Gastos', 1], ['usuarios', '🔑', 'Usuarios y claves', 1], ['equipo', '📞', 'Equipo'], ['cuenta', '🙋', 'Mi cuenta']];
 V.mas = () => `<div class="card more">${MAS.filter(m => !m[3] || S.yo.admin).map(([k, i, l]) => `<a href="#" data-m="${k}"><span style="font-size:20px">${i}</span>${l}</a>`).join('')}</div>`;
 W.mas = () => document.querySelectorAll('[data-m]').forEach(a => a.onclick = e => { e.preventDefault(); const m = MAS.find(x => x[0] === a.dataset.m); go(m[0], m[2]); });
 
@@ -599,26 +633,37 @@ V.facturas = () => {
   const t = S.sub.fac || 'Contado';
   const L = (t === 'Anteriores' ? viejas : R.filter(r => f(r, 'Tipo') === t)).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
   return `<div class="tabs">${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}${viejas.length ? `<button data-f="Anteriores" class="${t === 'Anteriores' ? 'on' : ''}">Antes del ${fD(c)} (${viejas.length})</button>` : ''}</div>
-  <div class="card"><b>${t === 'Anteriores' ? 'Saldo anterior al corte' : 'Saldo ' + t.toLowerCase()}: ${gs(L.reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b>${t === 'Anteriores' ? '<p class="mu">Siguen abiertas en Odoo; no suman en cobranzas ni en el panel. Revisalas en la pestaña REVISION_ABIERTAS.</p>' : (c ? `<p class="mu">Facturas desde el ${fD(c)}.</p>` : '')}</div>` +
-    L.map(r => { const d = num(f(r, 'Días vencida')); return `<div class="card"><div class="row"><b class="sp">${esc(f(r, 'Cliente'))}</b><span class="tag ${d > 30 ? 'e' : d > 0 ? 'w' : 'o'}">${d > 0 ? d + ' días vencida' : 'al día'}</span></div><p class="mu">${esc(f(r, 'N° fiscal') || f(r, 'Factura'))} · ${fD(f(r, 'Fecha'))} · vence ${fD(f(r, 'Vencimiento'))} · ${esc(f(r, 'Vendedor'))}</p><p><b>${gs(f(r, 'Saldo'))}</b>${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="odoo_window" rel="noopener">Odoo</a>` : ''}</p></div>`; }).join('');
+  <div class="card"><b>${t === 'Anteriores' ? 'Saldo anterior al corte' : 'Saldo ' + t.toLowerCase()}: ${gs(L.filter(r => !gExcl('FAC', f(r, 'Factura'))).reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b>${(() => { const ex = L.filter(r => gExcl('FAC', f(r, 'Factura'))).length, ch = L.filter(r => gest('FAC', f(r, 'Factura')).cheque).length; return ex || ch ? `<p class="mu">${[ex && ex + ' no suman (incobrable / excluida)', ch && ch + ' con cheque diferido'].filter(Boolean).join(' · ')}</p>` : ''; })()}${t === 'Anteriores' ? '<p class="mu">Siguen abiertas en Odoo; no suman en cobranzas ni en el panel. Revisalas en la pestaña REVISION_ABIERTAS.</p>' : (c ? `<p class="mu">Facturas desde el ${fD(c)}.</p>` : '')}</div>` +
+    L.map(r => {
+      const d = num(f(r, 'Días vencida')); const ref = f(r, 'Factura'); const fis = f(r, 'N° fiscal') || ref; const cli = f(r, 'Cliente'); const g = gest('FAC', ref);
+      const msg = `Buen dia, que tal. Te escribo de GastroNegocios/UVTrap para consultarte por el pago de la factura ${fis}, ${cli}, ${gs(f(r, 'Saldo'))}, con vencimiento en ${fD(f(r, 'Vencimiento'))}.\nQuedamos atentos para agendar el pago.`;
+      return `<div class="card ${g.incob ? 'incob' : g.excluir ? 'nosuma' : g.cheque ? 'cheque' : ''}"><div class="row"><b class="sp">${esc(cli)}</b>${g.incob ? '<span class="tag e">INCOBRABLE</span>' : g.excluir ? '<span class="tag w">NO SUMA</span>' : ''}${g.cheque ? '<span class="tag w">🟡 Cheque</span>' : ''}<span class="tag ${d > 30 ? 'e' : d > 0 ? 'w' : 'o'}">${d > 0 ? d + ' días vencida' : 'al día'}</span></div>
+      <p class="mu">${esc(fis)} · ${fD(f(r, 'Fecha'))} · vence ${fD(f(r, 'Vencimiento'))} · ${esc(f(r, 'Vendedor'))}</p>
+      <p><b class="sal">${gs(f(r, 'Saldo'))}</b>${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="odoo_window" rel="noopener">Odoo</a>` : ''}</p>
+      ${g.com ? `<p style="margin-top:4px;font-size:13px">💬 ${esc(g.com)} <span class="mu">— ${esc(g.por)}</span></p>` : ''}
+      <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${waBtn(telCliente(cli), msg) || '<span class="mu" style="font-size:12px">Sin teléfono</span>'}<button class="btn ${g.com || g.cheque || g.excluir || g.incob ? 's' : 'g'} sm" data-gest="FAC|${esc(ref)}" data-det="${esc(fis + ' · ' + cli)}">${g.com || g.cheque || g.excluir || g.incob ? 'Editar gestión' : 'Anotar'}</button></div></div>`;
+    }).join('');
 };
-W.facturas = () => document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.sub.fac = b.dataset.f; render(); });
+W.facturas = () => { document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.sub.fac = b.dataset.f; render(); }); wireComs(); };
 V.clientes = () => {
   const R = rows('CLIENTES'); if (!R.length) return tablaGen('CLIENTES', []);
   const t = S.sub.cli || 'deuda';
   const L = t === 'deuda' ? R.filter(r => num(f(r, 'Saldo deuda')) > 0) : R.filter(r => num(f(r, 'Meses sin pedir')) >= 6);
   return `<div class="tabs"><button data-c="deuda" class="${t === 'deuda' ? 'on' : ''}">Con deuda</button><button data-c="6m" class="${t === '6m' ? 'on' : ''}">Pidió hace +6 meses</button></div>` +
-    L.map(r => `<div class="card"><b>${esc(f(r, 'Cliente'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto última'))}${f(r, 'Saldo deuda') ? ' · deuda ' + gs(f(r, 'Saldo deuda')) : ''}</p></div>`).join('');
+    L.map(r => `<div class="card"><b>${esc(f(r, 'Cliente'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto última'))}${f(r, 'Saldo deuda') ? ' · deuda ' + gs(f(r, 'Saldo deuda')) : ''}</p>
+    <div class="row" style="margin-top:8px;gap:6px">${waBtn(f(r, 'Teléfono'))}${comBtn('CLI', f(r, 'Cliente'), f(r, 'Cliente'))}</div></div>`).join('');
 };
-W.clientes = () => document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.sub.cli = b.dataset.c; render(); });
-V.proveedores = () => { const R = rows('PROVEEDORES'); if (!R.length) return tablaGen('PROVEEDORES', []); return R.map(r => `<div class="card"><b>${esc(f(r, 'Empresa'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto'))}${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="_blank" rel="noopener">Factura</a>` : ''}</p></div>`).join(''); };
+W.clientes = () => { document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.sub.cli = b.dataset.c; render(); }); wireComs(); };
+V.proveedores = () => { const R = rows('PROVEEDORES'); if (!R.length) return tablaGen('PROVEEDORES', []); return R.map(r => `<div class="card"><b>${esc(f(r, 'Empresa'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto'))}${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="_blank" rel="noopener">Factura</a>` : ''}</p><div class="row" style="margin-top:8px;gap:6px">${waBtn(f(r, 'Teléfono'))}${comBtn('PROV', f(r, 'Empresa'), f(r, 'Empresa'))}</div></div>`).join(''); };
+W.proveedores = wireComs;
 V.ventas = () => `<h3>Pedidos confirmados</h3>` + tablaGen('PEDIDOS', ['Pedido', 'Fecha', 'Cliente', 'Vendedor', 'Total', 'Estado entrega']) + `<h3>Entregas</h3>` + tablaGen('ENTREGAS', ['Salida', 'Cliente', 'Fecha programada', 'Fecha entregada', 'Estado']);
 V.st = () => tablaGen('ST_ORDENES', ['RMA Odoo', 'Cliente', 'Fecha asignada', 'Hora', 'Técnico', 'Monto a pagar', 'Pagado']);
 V.comisiones = () => tablaGen('COMISIONES', ['Período', 'Factura', 'Cliente', 'Monto cobrado', 'Comisión', 'Estado'], 'Se completa con la sincronización de Odoo (próxima etapa). Solo lo ve la persona etiquetada y el administrador.');
 V.import = () => rows('IMPORTACIONES').map(i => `<div class="card"><div class="row"><b class="sp">${esc(f(i, 'Producto'))}</b><span class="tag ${/SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w'}">${esc(f(i, 'Estado'))}</span></div>
   <p class="mu">${esc(f(i, 'Proveedor'))} · ${esc(f(i, 'Origen'))}${f(i, 'Cantidad') ? ' · ' + fmt(f(i, 'Cantidad')) + ' u.' : ''}${f(i, 'Monto USD') ? ' · USD ' + fmt(f(i, 'Monto USD')) : ''}</p>
   <p class="mu">Forwarder: ${esc(f(i, 'Forwarder'))}${f(i, 'ETD') ? ' · ETD ' + fD(f(i, 'ETD')) : ''}${f(i, 'Llegada') ? ' · llegada ' + esc(f(i, 'Llegada')) : ''}</p>
-  ${f(i, 'Pendientes') ? `<p style="margin-top:6px">⚠️ ${esc(f(i, 'Pendientes'))}</p>` : ''}</div>`).join('') || '<div class="card"><p class="mu">Sin importaciones</p></div>';
+  ${f(i, 'Pendientes') ? `<p style="margin-top:6px">⚠️ ${esc(f(i, 'Pendientes'))}</p>` : ''}<div class="row" style="margin-top:8px">${comBtn('IMP', f(i, 'ID') || f(i, 'Producto'), f(i, 'Producto'))}</div></div>`).join('') || '<div class="card"><p class="mu">Sin importaciones</p></div>';
+W.import = wireComs;
 
 function panelExtra() {
   const F = facturas().filter(x => !x.anulada); const mes = hoy().slice(0, 7), anio = hoy().slice(0, 4);
@@ -675,7 +720,7 @@ V.panel = () => {
   const cnt = meses.map(m => FF.filter(x => x.fecha.slice(0, 7) === m).length);
   const prev = meses.map(m => { const pm = (Number(m.slice(0, 4)) - 1) + m.slice(4); return FF.filter(x => x.fecha.slice(0, 7) === pm).reduce((s, x) => s + x.total, 0); });
   const ventasMes = F.filter(x => x.fecha.slice(0, 7) === mesAct).reduce((s, x) => s + x.total, 0);
-  const c0 = corte(); const abiertas = F.filter(x => x.estado === 'Abierta' && x.saldo > 0);
+  const c0 = corte(); const abiertas = F.filter(x => x.estado === 'Abierta' && x.saldo > 0 && !gExcl('FAC', x.num));
   const porCobrar = abiertas.filter(x => !c0 || x.fecha >= c0).reduce((s, x) => s + x.saldo, 0);
   const anteriores = abiertas.filter(x => c0 && x.fecha < c0).reduce((s, x) => s + x.saldo, 0);
   const vencido = abiertas.filter(x => (!c0 || x.fecha >= c0) && (x.vence || x.fecha) < hoy()).reduce((s, x) => s + x.saldo, 0);
@@ -722,6 +767,8 @@ W.usuarios = () => document.querySelectorAll('[data-rp]').forEach(b => b.onclick
   const p = prompt('Clave temporal para ' + b.dataset.rp + ' (mínimo 4 caracteres)'); if (!p) return;
   try { await api('resetPass', { u: b.dataset.rp, p }); toast('Listo. ' + b.dataset.rp + ' la cambia al entrar'); } catch (e) { toast(e.message); }
 });
+V.equipo = () => `<div class="card"><p class="mu">WhatsApp de cada integrante del equipo.</p></div><div class="card"><div class="row"><b class="sp">Agente 001</b><span class="mu">Asistente de IA de UVTRAP</span></div><p class="mu">+595 987 125179</p><div class="row" style="margin-top:6px">${waBtn('+595987125179')}</div></div>` + rows('USUARIOS').map(u => `<div class="card"><div class="row"><b class="sp">${esc(f(u, 'Usuario'))}</b><span class="mu">${esc(f(u, 'Rol'))}</span></div>
+  <p class="mu">${esc(f(u, 'WhatsApp') || 'Sin número cargado')}</p><div class="row" style="margin-top:6px;gap:6px">${waBtn(f(u, 'WhatsApp'))}${telWa(f(u, 'WhatsApp')) ? `<a class="btn g sm" href="tel:+${telWa(f(u, 'WhatsApp'))}">Llamar</a>` : ''}</div></div>`).join('');
 V.cuenta = () => `<div class="card"><b>${esc(S.yo.u)}</b><p class="mu">${esc(S.yo.rol || '')}</p><br><div class="row"><button class="btn s" id="cc">Cambiar mi clave</button><button class="btn d" id="lo">Salir</button></div></div>`;
 W.cuenta = () => { $('#cc').onclick = () => { S.yo.cambiar = true; render(); }; $('#lo').onclick = logout; };
 

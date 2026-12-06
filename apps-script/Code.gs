@@ -10,7 +10,10 @@ const TOKEN_DAYS = 30;
 // Pestañas que ve todo el equipo
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
-  'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES'];
+  'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES',
+  'GESTION','COMENTARIOS'];
+const GESTION_H = ['Módulo', 'Referencia', 'Detalle', 'Cheque', 'No suma', 'Incobrable', 'Comentario', 'Actualizado por', 'Fecha'];
+const COMENT_H = ['Fecha', 'Usuario', 'Módulo', 'Referencia', 'Detalle', 'Comentario'];
 const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS'];
 
 // ───────────────────────── utilidades ─────────────────────────
@@ -77,7 +80,8 @@ function users_() {
   if (im < 0) { // agrega la columna la primera vez
     const s = sh_('USUARIOS'); s.getRange(1, t.h.length + 1).setValue('Debe cambiar'); im = t.h.length; t.h.push('Debe cambiar');
   }
-  return t.r.map((r, i) => ({ row: i + 2, u: String(r[iu]), rol: r[ir], admin: r[ia] === 'SI', hash: r[ik], activo: r[iac] !== 'NO', cambiar: r[im] === 'SI', ik: ik + 1, im: im + 1 }));
+  const iw = t.h.findIndex(x => x.indexOf('WhatsApp') === 0);
+  return t.r.map((r, i) => ({ row: i + 2, u: String(r[iu]), rol: r[ir], admin: r[ia] === 'SI', hash: r[ik], activo: r[iac] !== 'NO', cambiar: r[im] === 'SI', ik: ik + 1, im: im + 1, wa: iw >= 0 ? String(r[iw] || '') : '' }));
 }
 function findUser_(u) { return users_().find(x => x.u.toLowerCase() === String(u).trim().toLowerCase()); }
 
@@ -162,7 +166,7 @@ const ACTIONS = {
       const inf = table_('INFORMES'); const iv = ci_(inf.h, 'Visible para');
       d.INFORMES = { h: inf.h, r: inf.r.filter(r => u.admin || !r[iv] || String(r[iv]).toLowerCase().split(/[,;]\s*/).indexOf(u.u.toLowerCase()) >= 0) };
     } catch (e) { d.INFORMES = { h: [], r: [] }; }
-    d.USUARIOS = { h: ['Usuario', 'Rol', 'Admin'], r: users_().filter(x => x.activo).map(x => [x.u, x.rol, x.admin ? 'SI' : 'NO']) };
+    d.USUARIOS = { h: ['Usuario', 'Rol', 'Admin', 'WhatsApp'], r: users_().filter(x => x.activo).map(x => [x.u, x.rol, x.admin ? 'SI' : 'NO', x.wa]) };
     d.yo = { u: u.u, rol: u.rol, admin: u.admin };
     d.sync = props_().getProperty('ULTIMA_SYNC') || '';
     d.ts = ahora_();
@@ -343,6 +347,35 @@ const ACTIONS = {
     return 'anulada';
   },
 
+  // Gestión de un registro (cobranza: cheque, no suma, incobrable, comentario). No suma / incobrable: solo admin
+  gestion: function (b, u) {
+    if (!b.mod || !b.ref) throw new Error('Falta la referencia');
+    ensureTab_('GESTION', GESTION_H); ensureTab_('COMENTARIOS', COMENT_H);
+    const t = table_('GESTION'); const s = sh_('GESTION');
+    const i = t.r.findIndex(r => r[0] === b.mod && String(r[1]) === String(b.ref));
+    const prev = i >= 0 ? t.r[i] : [b.mod, b.ref, b.det || '', '', '', '', '', '', ''];
+    const yn = v => v ? 'SI' : '';
+    const nx = prev.slice(0, 9);
+    nx[2] = b.det || prev[2];
+    if (b.cheque !== undefined) nx[3] = yn(b.cheque);
+    if (b.excluir !== undefined) { if (!u.admin) throw new Error('Solo el administrador marca "no suma"'); nx[4] = yn(b.excluir); }
+    if (b.incobrable !== undefined) { if (!u.admin) throw new Error('Solo el administrador marca incobrable'); nx[5] = yn(b.incobrable); }
+    if (b.com !== undefined && String(b.com).trim() && String(b.com).trim() !== String(prev[6])) {
+      nx[6] = String(b.com).trim();
+      append_('COMENTARIOS', [[ahora_(), u.u, b.mod, b.ref, b.det || prev[2], nx[6]]]);
+    }
+    nx[7] = u.u; nx[8] = ahora_();
+    if (i >= 0) s.getRange(i + 2, 1, 1, 9).setValues([nx]); else append_('GESTION', [nx]);
+    return true;
+  },
+  // Comentario suelto en cualquier módulo (clientes, proveedores, importaciones, compras, chapas…)
+  comentar: function (b, u) {
+    if (!b.mod || !b.ref || !String(b.com || '').trim()) throw new Error('Escribí el comentario');
+    ensureTab_('COMENTARIOS', COMENT_H);
+    append_('COMENTARIOS', [[ahora_(), u.u, b.mod, String(b.ref), b.det || '', String(b.com).trim()]]);
+    return true;
+  },
+
   sync: function (b, u) {
     if (!u.admin) throw new Error('Solo el administrador');
     return syncCore_();
@@ -367,15 +400,38 @@ const ACTIONS = {
     return { id: pp.length ? pp[0].id : '', template: tid };
   },
 
-  // Solicitud de compra por faltante (Agente 001 la pasa a Odoo)
+  // Solicitud de compra por faltante: crea el presupuesto (borrador) en Odoo con el último proveedor y precio
   solicitud: function (b, u) {
+    let po = '', prov = b.prov || '', estado = 'Pendiente', com = b.com || '', poId = '';
+    if (b.id && num_(b.cant) > 0) {
+      try {
+        const r = presupuestoOdoo_(Number(b.id), num_(b.cant), u.u);
+        po = r.name; poId = r.id; prov = r.prov; estado = 'Presupuesto creado';
+        com = (com ? com + ' · ' : '') + 'Borrador en Odoo a Gs ' + r.precio + ' (última compra ' + r.fecha + ')';
+      } catch (e) { com = (com ? com + ' · ' : '') + 'No se creó en Odoo: ' + e.message; }
+    }
     append_('SOLICITUDES_COMPRA', [row_('SOLICITUDES_COMPRA', {
       'Fecha': hoy_(), 'ID Odoo': b.id || '', 'Producto': b.producto, 'Stock actual': num_(b.actual), 'Stock mínimo': num_(b.min),
-      'Cantidad a pedir': num_(b.cant), 'Proveedor': b.prov || '', 'Solicitado por': u.u, 'Estado': 'Pendiente', 'Comentario': b.com || ''
+      'Cantidad a pedir': num_(b.cant), 'Proveedor': prov, 'Solicitado por': u.u, 'Pedido Odoo (PO)': po, 'Estado': estado, 'Comentario': com
     })]);
-    return true;
+    return { po: po, poId: poId, prov: prov, estado: estado, com: com };
   }
 };
+
+function presupuestoOdoo_(pid, cant, quien) {
+  const l = odoo_('purchase.order.line', 'search_read', [[['product_id', '=', pid], ['order_id.state', 'in', ['purchase', 'done']]]],
+    { fields: ['partner_id', 'price_unit', 'product_uom', 'date_order'], order: 'date_order desc, id desc', limit: 1 });
+  if (!l.length) throw new Error('el producto no tiene compras anteriores para saber el proveedor');
+  const p = odoo_('product.product', 'read', [[pid]], { fields: ['display_name', 'uom_po_id'] })[0];
+  const d = new Date(); d.setDate(d.getDate() + 3);
+  const id = odoo_('purchase.order', 'create', [{
+    partner_id: l[0].partner_id[0], origin: 'App UVTRAP TEAM – ' + quien,
+    order_line: [[0, 0, { product_id: pid, name: p.display_name, product_qty: cant, price_unit: l[0].price_unit,
+      product_uom: (p.uom_po_id && p.uom_po_id[0]) || l[0].product_uom[0], date_planned: Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd HH:mm:ss') }]]
+  }]);
+  const po = odoo_('purchase.order', 'read', [[id]], { fields: ['name'] })[0];
+  return { id: id, name: po.name, prov: l[0].partner_id[1], precio: l[0].price_unit, fecha: String(l[0].date_order || '').slice(0, 10) };
+}
 
 function tarifa_(etapa, producto) {
   const t = table_('TARIFAS'); const iM = ci_(t.h, 'Módulo'), iC = ci_(t.h, 'Concepto'), iV = ci_(t.h, 'Monto');
