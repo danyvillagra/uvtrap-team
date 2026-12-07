@@ -14,7 +14,8 @@ const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS',
   'GESTION','COMENTARIOS'];
 const GESTION_H = ['Módulo', 'Referencia', 'Detalle', 'Cheque', 'No suma', 'Incobrable', 'Comentario', 'Actualizado por', 'Fecha'];
 const COMENT_H = ['Fecha', 'Usuario', 'Módulo', 'Referencia', 'Detalle', 'Comentario'];
-const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS'];
+const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS', 'BANCO'];
+const BANCO_H = ['ID', 'Fecha', 'Hora', 'Tipo', 'Monto', 'Contraparte', 'Cuenta / Entidad', 'Concepto', 'Comprobante', 'Aviso', 'Origen', 'Conciliado con', 'Registrado por', 'Mail ID'];
 
 // ───────────────────────── utilidades ─────────────────────────
 const SHEET_ID = '1QmNBStr5MAYouhojG_NPicB9I18gQIjTt62tazbFx2M';
@@ -110,6 +111,12 @@ function doPost(e) {
     const f = ACTIONS[b.a];
     if (!f) throw new Error('Acción desconocida');
     if (b.a === 'login') return out_({ ok: true, d: f(b) });
+    if (b.a === 'bancoIngesta') { // lo llama el script de gastronegocios@gmail.com con la clave BANCO_KEY
+      const k = props_().getProperty('BANCO_KEY');
+      if (!k || b.key !== k) throw new Error('Clave de ingesta inválida');
+      const lk = LockService.getScriptLock(); lk.waitLock(30000);
+      try { return out_({ ok: true, d: f(b) }); } finally { lk.releaseLock(); }
+    }
     const u = auth_(b.t);
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
@@ -168,6 +175,9 @@ const ACTIONS = {
     } catch (e) { d.INFORMES = { h: [], r: [] }; }
     d.USUARIOS = { h: ['Usuario', 'Rol', 'Admin', 'WhatsApp'], r: users_().filter(x => x.activo).map(x => [x.u, x.rol, x.admin ? 'SI' : 'NO', x.wa]) };
     d.yo = { u: u.u, rol: u.rol, admin: u.admin };
+    // Cobros del banco que coinciden con facturas pendientes (lo ven todos; el detalle del banco solo el admin)
+    try { d.BANCO_FAC = bancoFacturas_(); } catch (e) { d.BANCO_FAC = []; }
+    d.bancoSync = props_().getProperty('BANCO_ULTIMO') || '';
     d.sync = props_().getProperty('ULTIMA_SYNC') || '';
     d.ts = ahora_();
     return d;
@@ -243,24 +253,48 @@ const ACTIONS = {
     return id;
   },
 
-  // Pago semanal (solo admin): marca pagado y genera gasto
+  // Pago semanal (solo admin): marca pagado, guarda comprobante y genera gasto. Si viene bancoId, concilia el movimiento.
   pagar: function (b, u) {
     if (!u.admin) throw new Error('Solo el administrador');
-    const s = sh_('TALLER_REGISTROS'); const t = table_('TALLER_REGISTROS');
-    const iR = ci_(t.h, 'Responsable'), iS = ci_(t.h, 'Semana'), iP = ci_(t.h, 'Pagado'), iT = ci_(t.h, 'Pago total'), iE = ci_(t.h, 'Etapa');
-    let total = 0, n = 0;
-    t.r.forEach((r, i) => {
-      if (r[iR] === b.responsable && r[iS] === b.semana && r[iP] !== 'SI') {
-        s.getRange(i + 2, iP + 1).setValue('SI'); total += num_(r[iT]); n++;
-      }
-    });
-    if (!n) throw new Error('No hay pendientes para esa semana');
+    return pagarTaller_(b.semana, b.responsable, { medio: b.medio, comprobante: b.comprobante, fecha: b.fecha, bancoId: b.bancoId, monto: b.monto, com: b.com, por: u.u });
+  },
+
+  // Pago manual (solo admin): si trae semana salda esos registros del Taller; si no, queda como gasto suelto
+  pagoManual: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    if (!b.responsable) throw new Error('Falta a quién se pagó');
+    if (b.semana) return pagarTaller_(b.semana, b.responsable, { medio: b.medio, comprobante: b.comprobante, fecha: b.fecha, monto: b.monto, com: b.com, por: u.u, manual: true });
+    if (num_(b.monto) <= 0) throw new Error('Falta el monto');
     append_('GASTOS', [row_('GASTOS', {
-      'ID': uid_('GA'), 'Fecha': hoy_(), 'Categoría': 'Taller', 'Concepto': 'Pago semanal taller/empaque · semana ' + b.semana + ' (' + n + ' registros)',
-      'Pagado a': b.responsable, 'Monto Gs': total, 'Medio': b.medio || '', 'Origen': 'Taller', 'Referencia': 'Semana ' + b.semana,
-      'Registrado por': u.u, 'Comentario': b.com || ''
+      'ID': uid_('GA'), 'Fecha': b.fecha || hoy_(), 'Categoría': b.categoria || 'Taller', 'Concepto': b.concepto || 'Pago manual',
+      'Pagado a': b.responsable, 'Monto Gs': num_(b.monto), 'Medio': b.medio || '', 'Origen': 'manual', 'Referencia': '',
+      'Registrado por': u.u, 'Comprobante': b.comprobante || '', 'Comentario': b.com || ''
     })]);
-    return { total: total, registros: n };
+    return { total: num_(b.monto), registros: 0 };
+  },
+
+  // ── Banco ──
+  bancoIngesta: function (b) {
+    const n = ingestaBanco_(b.items || []);
+    props_().setProperty('BANCO_ULTIMO', ahora_());
+    const c = conciliar_();
+    return { nuevos: n, conciliados: c };
+  },
+  // Movimiento cargado a mano (efectivo, otro banco…), solo admin
+  bancoManual: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    if (num_(b.monto) <= 0) throw new Error('Falta el monto');
+    bancoTab_();
+    append_('BANCO', [row_('BANCO', {
+      'ID': uid_('BM'), 'Fecha': b.fecha || hoy_(), 'Hora': '', 'Tipo': b.tipo === 'Ingreso' ? 'Ingreso' : 'Egreso', 'Monto': num_(b.monto),
+      'Contraparte': String(b.contraparte || '').toUpperCase(), 'Cuenta / Entidad': b.entidad || '', 'Concepto': b.concepto || '', 'Comprobante': b.comprobante || '',
+      'Aviso': 'Manual', 'Origen': 'Manual', 'Registrado por': u.u
+    })]);
+    return { conciliados: conciliar_() };
+  },
+  bancoConciliar: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    return { conciliados: conciliar_() };
   },
 
   // ── Chapas ANDIAMO ──
@@ -433,6 +467,143 @@ function presupuestoOdoo_(pid, cant, quien) {
   return { id: id, name: po.name, prov: l[0].partner_id[1], precio: l[0].price_unit, fecha: String(l[0].date_order || '').slice(0, 10) };
 }
 
+// ═════════════════════════ BANCO ═════════════════════════
+function bancoTab_() {
+  const s = ss_().getSheetByName('BANCO');
+  if (!s || s.getLastColumn() < BANCO_H.length) ensureTab_('BANCO', BANCO_H);
+  return sh_('BANCO');
+}
+// agrega columnas que falten al final de una pestaña
+function ensureCols_(name, cols) {
+  const s = sh_(name); const h = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0].map(String);
+  cols.forEach(c => { if (!h.some(x => x.indexOf(c) === 0)) { s.getRange(1, h.length + 1).setValue(c).setFontWeight('bold'); h.push(c); } });
+}
+const sinTilde_ = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+const normN_ = s => sinTilde_(s).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// Avisos de Itaú → movimiento. txt: el cuerpo del mail como texto plano de una línea.
+const ITAU_L = ['Nro. de operacion:', 'Nro. de comprobante:', 'Fecha y hora de operacion:', 'Cliente Pagador:', 'Nro. de cuenta del pagador:', 'Entidad pagadora:',
+  'Moneda y Monto:', 'Nro. de cuenta credito:', 'Nro. comprobante:', 'Cliente Beneficiario:', 'Nro. de cuenta del beneficiario:', 'Entidad beneficiaria:',
+  'Concepto de la Transferencia:', 'Estado:', 'Debitado de la cuenta de:', 'Monto debito:', 'Acreditado a la cuenta de:', 'Monto credito:'];
+function parseItau_(it) {
+  const t = sinTilde_(it.txt).replace(/\s+/g, ' ');
+  const pos = ITAU_L.map(l => ({ l: l, i: t.indexOf(l) })).filter(x => x.i >= 0).sort((a, b) => a.i - b.i);
+  const v = {};
+  pos.forEach((x, k) => { const fin = k + 1 < pos.length ? pos[k + 1].i : Math.min(t.length, x.i + x.l.length + 80); v[x.l] = t.slice(x.i + x.l.length, fin).replace(/\|/g, ' ').replace(/\s+/g, ' ').trim(); });
+  const monto = s => { const m = String(s || '').match(/(\d[\d.,]*)/); return m ? Number(m[1].replace(/[.,]/g, '')) : 0; };
+  const fh = (v['Fecha y hora de operacion:'] || '').match(/(\d{2})\/(\d{2})\/(\d{4})\s*(\d{2}:\d{2})?/);
+  const fecha = fh ? fh[3] + '-' + fh[2] + '-' + fh[1] : String(it.fecha || '').slice(0, 10);
+  const hora = fh && fh[4] ? fh[4] : '';
+  const titular = normN_(props_().getProperty('BANCO_TITULAR') || 'CARLOS VILLAGRA');
+  const esTit = n => { const a = normN_(n); return titular.split(' ').every(w => a.indexOf(w) >= 0); };
+  const subj = sinTilde_(it.subj).toLowerCase();
+  let o = null;
+  if (/recibida/.test(subj) && v['Moneda y Monto:']) {
+    o = { tipo: 'Ingreso', monto: monto(v['Moneda y Monto:']), cp: v['Cliente Pagador:'], ent: v['Entidad pagadora:'] || '', con: v['Concepto de la Transferencia:'] || '', comp: v['Nro. comprobante:'] || v['Nro. de operacion:'] || '', aviso: 'Transferencia recibida' };
+  } else if (/enviada/.test(subj) && v['Moneda y Monto:']) {
+    o = { tipo: 'Egreso', monto: monto(v['Moneda y Monto:']), cp: v['Cliente Beneficiario:'], ent: v['Entidad beneficiaria:'] || '', con: v['Concepto de la Transferencia:'] || '', comp: v['Nro. de operacion:'] || '', aviso: 'Transferencia enviada' };
+  } else if (/entre cuentas/.test(subj) && (v['Monto debito:'] || v['Monto credito:'])) {
+    const deb = v['Debitado de la cuenta de:'] || '', acr = v['Acreditado a la cuenta de:'] || '';
+    const ing = esTit(acr) && !esTit(deb); // si el titular recibe, es ingreso; si no, es pago (regla Itaú: "entre cuentas" = enviada)
+    o = { tipo: ing ? 'Ingreso' : 'Egreso', monto: monto(v['Monto debito:'] || v['Monto credito:']), cp: ing ? deb : acr, ent: 'Itaú', con: '', comp: v['Nro. de comprobante:'] || '', aviso: 'Entre cuentas Itaú' };
+  }
+  if (!o || !o.monto) return null;
+  o.comp = String(o.comp).split(' ')[0];
+  return { fecha: fecha, hora: hora, tipo: o.tipo, monto: o.monto, cp: normN_(o.cp), ent: o.ent, con: o.con.slice(0, 120), comp: o.comp, aviso: o.aviso };
+}
+function ingestaBanco_(items) {
+  bancoTab_();
+  const t = table_('BANCO'); const iM = ci_(t.h, 'Mail ID'), iC = ci_(t.h, 'Comprobante'), iT = ci_(t.h, 'Tipo');
+  const ya = {}; t.r.forEach(r => { ya['m:' + r[iM]] = 1; if (r[iC]) ya['c:' + r[iT] + r[iC]] = 1; });
+  const rows = [];
+  items.forEach(it => {
+    if (!it || !it.mid || ya['m:' + it.mid]) return;
+    const p = parseItau_(it); ya['m:' + it.mid] = 1;
+    if (!p || (p.comp && ya['c:' + p.tipo + p.comp])) return;
+    if (p.comp) ya['c:' + p.tipo + p.comp] = 1;
+    rows.push(row_('BANCO', {
+      'ID': uid_('BK'), 'Fecha': p.fecha, 'Hora': p.hora, 'Tipo': p.tipo, 'Monto': p.monto, 'Contraparte': p.cp, 'Cuenta / Entidad': p.ent,
+      'Concepto': p.con, 'Comprobante': p.comp, 'Aviso': p.aviso, 'Origen': 'Itaú (mail)', 'Registrado por': 'Agente 001', 'Mail ID': it.mid
+    }));
+  });
+  rows.sort((a, b) => String(a[1] + a[2]).localeCompare(b[1] + b[2]));
+  append_('BANCO', rows);
+  return rows.length;
+}
+
+// ¿el nombre del responsable aparece en la contraparte del banco? (Jazmín → JAZMIN …; acepta alias de USUARIOS "Nombre en banco")
+function nombreBanco_(resp) {
+  let alias = '';
+  try { const t = table_('USUARIOS'); const i = t.h.findIndex(x => x.indexOf('Nombre en banco') === 0); if (i >= 0) { const r = t.r.find(r => String(r[0]).toLowerCase() === String(resp).toLowerCase()); alias = r ? r[i] : ''; } } catch (e) { }
+  return normN_(alias || resp).split(' ').filter(w => w.length > 2);
+}
+function coincideNombre_(resp, cp) { const w = nombreBanco_(resp); const c = ' ' + normN_(cp) + ' '; return w.length > 0 && w.every(x => c.indexOf(' ' + x + ' ') >= 0 || c.indexOf(' ' + x) >= 0); }
+const diasEntre_ = (a, b) => Math.round((new Date(String(b).slice(0, 10) + 'T12:00:00') - new Date(String(a).slice(0, 10) + 'T12:00:00')) / 864e5);
+
+// Grupos de pago pendientes del Taller: semana|responsable → total
+function pendTaller_() {
+  const t = table_('TALLER_REGISTROS'); const iR = ci_(t.h, 'Responsable'), iS = ci_(t.h, 'Semana'), iP = ci_(t.h, 'Pagado'), iT = ci_(t.h, 'Pago total');
+  const g = {}; t.r.forEach(r => { if (r[iP] === 'SI') return; const k = r[iS] + '|' + r[iR]; (g[k] = g[k] || { s: String(r[iS]), r: r[iR], t: 0 }).t += num_(r[iT]); });
+  return Object.values(g);
+}
+function pagarTaller_(semana, resp, o) {
+  ensureCols_('TALLER_REGISTROS', ['Comprobante', 'Fecha pago', 'Medio pago']);
+  const s = sh_('TALLER_REGISTROS'); const t = table_('TALLER_REGISTROS');
+  const iR = ci_(t.h, 'Responsable'), iS = ci_(t.h, 'Semana'), iP = ci_(t.h, 'Pagado'), iT = ci_(t.h, 'Pago total');
+  const iCo = ci_(t.h, 'Comprobante'), iF = ci_(t.h, 'Fecha pago'), iMe = ci_(t.h, 'Medio pago');
+  let total = 0, n = 0; const fecha = o.fecha || hoy_();
+  t.r.forEach((r, i) => {
+    if (r[iR] === resp && String(r[iS]) === String(semana) && r[iP] !== 'SI') {
+      s.getRange(i + 2, iP + 1).setValue('SI'); s.getRange(i + 2, iCo + 1).setValue(o.comprobante || ''); s.getRange(i + 2, iF + 1).setValue(fecha); s.getRange(i + 2, iMe + 1).setValue(o.medio || '');
+      total += num_(r[iT]); n++;
+    }
+  });
+  if (!n) throw new Error('No hay pendientes de ' + resp + ' para la semana ' + semana);
+  const pagado = num_(o.monto) > 0 ? num_(o.monto) : total;
+  append_('GASTOS', [row_('GASTOS', {
+    'ID': uid_('GA'), 'Fecha': fecha, 'Categoría': 'Taller', 'Concepto': 'Pago semanal taller/empaque · semana ' + semana + ' (' + n + ' registros)',
+    'Pagado a': resp, 'Monto Gs': pagado, 'Medio': o.medio || '', 'Origen': o.bancoId ? 'Taller (banco)' : (o.manual ? 'Taller (manual)' : 'Taller'), 'Referencia': 'Semana ' + semana,
+    'Registrado por': o.por || 'Agente 001', 'Comprobante': o.comprobante || '', 'Comentario': (o.com || '') + (pagado !== total ? ' [calculado ' + total + ']' : '')
+  })]);
+  if (o.bancoId) marcarBanco_(o.bancoId, 'TALLER · ' + resp + ' · semana ' + semana);
+  return { total: pagado, registros: n };
+}
+function marcarBanco_(id, txt) {
+  const t = table_('BANCO'); const i = t.r.findIndex(r => r[ci_(t.h, 'ID')] === id); if (i < 0) return;
+  sh_('BANCO').getRange(i + 2, ci_(t.h, 'Conciliado con') + 1).setValue(txt);
+}
+// Busca en el banco los pagos del Taller: mismo monto, mismo nombre, desde la semana hasta 3 semanas después. Solo concilia si hay un único candidato.
+function conciliar_() {
+  let t; try { t = table_('BANCO'); } catch (e) { return 0; }
+  const iId = ci_(t.h, 'ID'), iF = ci_(t.h, 'Fecha'), iTi = ci_(t.h, 'Tipo'), iMo = ci_(t.h, 'Monto'), iCp = ci_(t.h, 'Contraparte'), iCo = ci_(t.h, 'Comprobante'), iCc = ci_(t.h, 'Conciliado con');
+  const libres = t.r.filter(r => r[iTi] === 'Egreso' && !r[iCc]);
+  let n = 0; const usados = {};
+  pendTaller_().forEach(g => {
+    const c = libres.filter(r => !usados[r[iId]] && num_(r[iMo]) === g.t && diasEntre_(g.s, r[iF]) >= -6 && diasEntre_(g.s, r[iF]) <= 21 && coincideNombre_(g.r, r[iCp]));
+    if (c.length !== 1) return;
+    usados[c[0][iId]] = 1;
+    try { pagarTaller_(g.s, g.r, { medio: 'transferencia', comprobante: c[0][iCo], fecha: c[0][iF], bancoId: c[0][iId], por: 'Agente 001 (banco)' }); n++; } catch (e) { }
+  });
+  return n;
+}
+// Ingresos del banco que coinciden con el saldo de una factura pendiente (mismo monto, después de la factura)
+function bancoFacturas_() {
+  let b; try { b = table_('BANCO'); } catch (e) { return []; }
+  const p = table_('FACTURAS_PENDIENTES'); if (!p.r.length) return [];
+  const iF = ci_(b.h, 'Fecha'), iTi = ci_(b.h, 'Tipo'), iMo = ci_(b.h, 'Monto'), iCp = ci_(b.h, 'Contraparte'), iCo = ci_(b.h, 'Comprobante'), iCon = ci_(b.h, 'Concepto');
+  const ing = b.r.filter(r => r[iTi] === 'Ingreso');
+  const pF = ci_(p.h, 'Factura'), pS = ci_(p.h, 'Saldo'), pD = ci_(p.h, 'Fecha'), pN = ci_(p.h, 'N° fiscal');
+  const out = [];
+  p.r.forEach(r => {
+    const saldo = Math.round(num_(r[pS])); if (!saldo) return;
+    const fis = String(r[pN] || ''); const nro = fis.split('-').pop().replace(/^0+/, '');
+    const c = ing.filter(x => Math.round(num_(x[iMo])) === saldo && String(x[iF]) >= String(r[pD]).slice(0, 10));
+    const pref = c.find(x => nro && new RegExp('\\b' + nro + '\\b').test(String(x[iCon]))) || c[0];
+    if (pref) out.push([r[pF], pref[iF], num_(pref[iMo]), pref[iCp], pref[iCo], c.length]);
+  });
+  return out;
+}
+
 function tarifa_(etapa, producto) {
   const t = table_('TARIFAS'); const iM = ci_(t.h, 'Módulo'), iC = ci_(t.h, 'Concepto'), iV = ci_(t.h, 'Monto');
   const rows = t.r.filter(r => r[iM] === 'Taller');
@@ -453,6 +624,14 @@ function avanzarOF_(of, cant, final) {
   const hecha = num_(t.r[i][ih]) + cant;
   s.getRange(i + 2, ih + 1).setValue(hecha);
   if (hecha >= num_(t.r[i][ip])) s.getRange(i + 2, ie + 1).setValue('Terminada');
+}
+
+// Ejecutar una vez desde el editor: crea la clave que usa el lector de avisos Itaú (cuenta gastronegocios) y la pestaña BANCO
+function configurarBanco() {
+  let k = props_().getProperty('BANCO_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, ''); props_().setProperty('BANCO_KEY', k); }
+  bancoTab_(); ensureCols_('TALLER_REGISTROS', ['Comprobante', 'Fecha pago', 'Medio pago']);
+  Logger.log('BANCO_KEY: ' + k);
 }
 
 // Ejecutar una vez desde el editor: crea el código de alta y muestra el valor en el registro
@@ -615,6 +794,7 @@ function syncCore_() {
     logSync_('Odoo', 'PROVEEDORES', writeTab_('PROVEEDORES', rowsP), 'ok');
 
     props_().setProperty('ULTIMA_SYNC', ahora_());
+    try { conciliar_(); } catch (e) { logSync_('Banco', 'CONCILIAR', 0, 'ERROR: ' + e.message); }
     try { if (!props_().getProperty('IMG_SYNC') || props_().getProperty('IMG_SYNC') < hoy) syncImagenes_(); } catch (e) { logSync_('Odoo', 'IMAGENES', 0, 'ERROR: ' + e.message); }
     return { facturas: rowsF.length, pendientes: pend.length, clientes: rowsC.length, proveedores: rowsP.length, lineas: rowsL.length };
   } catch (e) {
