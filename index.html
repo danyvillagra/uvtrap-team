@@ -91,6 +91,7 @@ details.fold[open]>summary{margin-bottom:8px}
 .mods{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .mods button{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 4px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11.5px;color:var(--tx);cursor:pointer;text-align:center;line-height:1.2}
 .mods button span{font-size:26px;line-height:1}
+.ich{width:1.2em;height:1.2em;object-fit:contain;display:inline-block;vertical-align:middle}
 .ban{display:flex;gap:10px;align-items:center;border-radius:var(--r);padding:12px 14px;margin-bottom:10px;cursor:pointer;border:1px solid var(--bd)}
 .ban.e{background:var(--erl);border-color:var(--er)}.ban.w{background:var(--wal);border-color:var(--wa)}
 .ban b{display:block}.ban .mu{font-size:12px}
@@ -233,7 +234,9 @@ function stock() {
 }
 
 // ─── Render principal ───
-const VIEWS = { inicio: ['🏠', 'Inicio'], inv: ['📦', 'Inventario'], taller: ['🛠️', 'Taller'], chapas: ['🧱', 'Chapas'], mas: ['☰', 'Más'] };
+// Ícono de CHAPAS: foto de chapas apiladas (Dany 08/12)
+const ICH = '<img class="ich" src="img/chapas.webp" alt="Chapas">';
+const VIEWS = { inicio: ['🏠', 'Inicio'], inv: ['📦', 'Inventario'], taller: ['🛠️', 'Taller'], chapas: [ICH, 'Chapas'], mas: ['☰', 'Más'] };
 function render() {
   const app = $('#app');
   if (!S.tok) { app.innerHTML = vLogin(); wLogin(); return; }
@@ -318,7 +321,7 @@ V.inicio = () => {
     ['h2', 'ventas', 'Ventas y logística', '🚚', 'Ventas y logística', rows('PEDIDOS').length || ent.length ? String(ent.length) : '—', rows('PEDIDOS').length || ent.length ? 'entregas pendientes' : 'Pedidos y entregas'],
     ['h3', 'inv', '', '📦', 'Inventario', falt.length ? String(falt.length) : '✓', falt.length ? 'productos bajo el mínimo' : 'Stock en orden'],
     ['h4', 'st', 'Servicio técnico', '🔧', 'Servicio técnico', rows('ST_ORDENES').length ? String(st.length) : '—', rows('ST_ORDENES').length ? 'órdenes abiertas' : 'Órdenes y técnicos']];
-  const MODS = [['inv', '📦', 'Inventario'], ['taller', '🛠️', 'Taller'], ['chapas', '🧱', 'Chapas'], ...MAS.filter(m => !m[3] || S.yo.admin).filter(m => m[0] !== 'cuenta')];
+  const MODS = [['inv', '📦', 'Inventario'], ['taller', '🛠️', 'Taller'], ['chapas', ICH, 'Chapas'], ...MAS.filter(m => !m[3] || S.yo.admin).filter(m => m[0] !== 'cuenta')];
   return `${bannersGerente()}
   <div class="hero">${H.map(([c, v, t, ic, tt, nn, ss, sub]) => `<button class="${c}" data-hero="${v}|${esc(t)}|${sub || ''}"><span class="ic">${ic}</span><span class="tt">${tt}</span><span class="nn">${nn}</span><span class="ss">${ss}</span></button>`).join('')}</div>
   <div class="card"><h3>Todos los módulos</h3><div class="mods">${MODS.map(([k, i, l]) => `<button data-mod="${k}|${esc(l)}"><span>${i}</span>${esc(l)}</button>`).join('')}</div></div>
@@ -863,7 +866,7 @@ function panelExtra() {
   const al = [];
   const BR = borradores(); if (BR.length) al.push(['🔴', `${BR.length} factura${BR.length > 1 ? 's' : ''} en borrador sin validar`, gs(BR.reduce((s, r) => s + num(f(r, 'Total')), 0)) + ' · ' + BR.map(r => esc(f(r, 'Cliente'))).join(', '), 'e']);
   const AV = actividades().filter(a => f(a, 'Estado') !== 'Próxima'); if (AV.length) al.push(['🟡', `${AV.length} actividad${AV.length > 1 ? 'es' : ''} de Odoo vencida${AV.length > 1 ? 's' : ''} o para hoy`, AV.slice(-3).map(a => esc(f(a, 'Resumen') || f(a, 'Tipo')) + ' (' + esc(f(a, 'Responsable')) + ', ' + fD(f(a, 'Vence')) + ')').join(' · '), 'w']);
-  pedidosCh().filter(p => p.estado === 'Activo' && p.rest !== null && p.rest <= 5 && p.falt > 0).forEach(p => al.push(['🧱', `Chapas ANDIAMO · ${esc(p.nombre)}: faltan ${p.falt}`, p.rest < 0 ? `${-p.rest} días de atraso` : `vence en ${p.rest} días`, p.rest < 0 ? 'e' : 'w']));
+  pedidosCh().filter(p => p.estado === 'Activo' && p.rest !== null && p.rest <= 5 && p.falt > 0).forEach(p => al.push([ICH, `Chapas ANDIAMO · ${esc(p.nombre)}: faltan ${p.falt}`, p.rest < 0 ? `${-p.rest} días de atraso` : `vence en ${p.rest} días`, p.rest < 0 ? 'e' : 'w']));
   rows('IMPORTACIONES').filter(i => !/^Recibido/i.test(f(i, 'Estado'))).forEach(i => al.push(['🚢', `${esc(f(i, 'Producto'))}`, `${esc(f(i, 'Estado'))}${f(i, 'Pendientes') ? ' · ' + esc(f(i, 'Pendientes')) : ''}`, /SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w']));
   const lim = new Date(); lim.setDate(lim.getDate() + 7); const limS = lim.toISOString().slice(0, 10); const c0 = corte();
   const venc = F.filter(x => x.tipo === 'Crédito' && x.estado === 'Abierta' && x.saldo > 0 && x.vence >= hoy() && x.vence <= limS && (!c0 || x.fecha >= c0));
