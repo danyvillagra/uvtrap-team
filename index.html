@@ -191,11 +191,12 @@ async function refresh(silent) {
 function logout() { S.tok = null; S.yo = null; ls.del(LS.tok); ls.del(LS.yo); render(); }
 
 // ─── Cálculo de stock ───
-function keyOf(id, name) { return id !== '' && id !== null && id !== undefined && String(id).trim() !== '' ? 'id:' + String(id).trim() : 'n:' + name; }
+// raw=true: sin unificar duplicados (solo para las filas de PRODUCTOS); el resto de movimientos y conteos se suman al producto original
+function keyOf(id, name, raw) { if (id === '' || id === null || id === undefined || String(id).trim() === '') return 'n:' + name; const i = String(id).trim(); return 'id:' + (!raw && ALIAS[i] ? ALIAS[i][0] : i); }
 function stock() {
   const P = {}; // key -> {id, nombre, cat, unidad, usar, min, origen, rep, loc:{}, total, entrante}
   rows('PRODUCTOS').forEach(p => {
-    const k = keyOf(f(p, 'ID Odoo'), f(p, 'Producto'));
+    const k = keyOf(f(p, 'ID Odoo'), f(p, 'Producto'), true);
     P[k] = { k, id: f(p, 'ID Odoo'), nombre: f(p, 'Producto'), cat: f(p, 'Categoría'), unidad: f(p, 'Unidad'), usar: f(p, 'Usar'), min: num(f(p, 'Stock mínimo')), origen: f(p, 'Origen'), rep: num(f(p, 'Días reposición')), loc: {}, base: {}, total: 0, entrante: 0 };
   });
   const ens = (k, name) => P[k] || (P[k] = { k, id: '', nombre: name, cat: 'Intermedio', unidad: 'Unid.', usar: 'SI', min: 0, loc: {}, base: {}, total: 0, entrante: 0 });
@@ -734,8 +735,8 @@ const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'O
 const mesLbl = k => MESES[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(2, 4);
 const META = 100000000;
 // Productos que se suman como uno solo en los reportes (Dany 06/12: láminas negra y amarilla)
-const ALIAS = { '34': ['33', 'Lámina Adhesiva (negra o amarilla)'], '152': ['69', 'Trampa para Insectos UV 15W'] };
-const ALIAS_N = { '33': 'Lámina Adhesiva (negra o amarilla)', '69': 'Trampa para Insectos UV 15W' };
+const ALIAS = { '34': ['33', 'Lámina Adhesiva (negra o amarilla)'], '152': ['69', 'Trampa para Insectos UV 15W'], '151': ['103', 'Bolsa camisilla plástico'], '140': ['138', 'Cinta Adhesiva "Cuidado/Frágil"'], '113': ['141', 'Pintura en Aerosol Blanco'], '123': ['141', 'Pintura en Aerosol Blanco'] }; // Dany 08/12: bolsa, cinta frágil y pintura/spray
+const ALIAS_N = { '33': 'Lámina Adhesiva (negra o amarilla)', '69': 'Trampa para Insectos UV 15W', '103': 'Bolsa camisilla plástico', '138': 'Cinta Adhesiva "Cuidado/Frágil"', '141': 'Pintura en Aerosol Blanco' };
 const corte = () => { const r = rows('CONFIG').find(c => f(c, 'Clave') === 'fecha_corte_cobranzas'); return r ? String(f(r, 'Valor')).slice(0, 10) : ''; };
 
 // ─── Más ───
