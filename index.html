@@ -84,6 +84,17 @@ details.fold[open]>summary{margin-bottom:8px}
 .hid{display:none!important}
 .mo.i{color:var(--ok)}.mo.e{color:var(--er)}
 .fil{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.hero button{border:0;border-radius:16px;padding:16px 14px;text-align:left;display:flex;flex-direction:column;gap:4px;min-height:118px;cursor:pointer;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.hero button .ic{font-size:30px;line-height:1}.hero button .tt{font-size:15px;font-weight:700}.hero button .nn{font-size:22px;font-weight:800;margin-top:auto}.hero button .ss{font-size:12px;opacity:.9}
+.hero .h1{background:linear-gradient(135deg,#c62828,#8e1b1b)}.hero .h2{background:linear-gradient(135deg,#3b3aa8,#6d6cf0)}.hero .h3{background:linear-gradient(135deg,#1f6f3a,#2e9d55)}.hero .h4{background:linear-gradient(135deg,#a35a00,#d98a1c)}
+.mods{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.mods button{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 4px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11.5px;color:var(--tx);cursor:pointer;text-align:center;line-height:1.2}
+.mods button span{font-size:26px;line-height:1}
+.ban{display:flex;gap:10px;align-items:center;border-radius:var(--r);padding:12px 14px;margin-bottom:10px;cursor:pointer;border:1px solid var(--bd)}
+.ban.e{background:var(--erl);border-color:var(--er)}.ban.w{background:var(--wal);border-color:var(--wa)}
+.ban b{display:block}.ban .mu{font-size:12px}
+@media(max-width:420px){.mods{grid-template-columns:repeat(3,1fr)}}
 </style>
 </head>
 <body>
@@ -271,16 +282,47 @@ function wCambiar() {
 // ─── Vistas ───
 const V = {}, W = {};
 
+// ─── Reglas del gerente: borradores, actividades y comentarios de Odoo ───
+const borradores = () => rows('FACTURAS_BORRADOR');
+const actividades = () => rows('ACTIVIDADES').sort((a, b) => String(f(a, 'Vence')).localeCompare(f(b, 'Vence')));
+const chatter = ref => rows('CHATTER').find(c => String(f(c, 'Factura')) === String(ref));
+// facturas pendientes desde el corte, sin anuladas ni excluidas, con días de atraso
+function pendientes() {
+  const anu = new Set(facturas().filter(x => x.anulada).map(x => x.fiscal)); const c = corte();
+  return rows('FACTURAS_PENDIENTES').filter(r => !anu.has(f(r, 'N° fiscal')) && (!c || String(f(r, 'Fecha')).slice(0, 10) >= c));
+}
+function bannersGerente() {
+  const B = borradores(), A = actividades().filter(a => f(a, 'Estado') !== 'Próxima');
+  let h = '';
+  if (B.length) h += `<div class="ban e" data-ban="borr"><span style="font-size:22px">🔴</span><div class="sp"><b>${B.length} factura${B.length > 1 ? 's' : ''} en borrador sin validar · ${gs(B.reduce((s, r) => s + num(f(r, 'Total')), 0))}</b><span class="mu">${B.slice(0, 3).map(r => esc(f(r, 'Cliente'))).join(', ')}${B.length > 3 ? '…' : ''}</span></div><span>›</span></div>`;
+  if (A.length) h += `<div class="ban w" data-ban="act"><span style="font-size:22px">🟡</span><div class="sp"><b>${A.length} actividad${A.length > 1 ? 'es' : ''} de Odoo vencida${A.length > 1 ? 's' : ''} o para hoy</b><span class="mu">${A.slice(-2).map(a => esc(f(a, 'Resumen') || f(a, 'Tipo')) + ' · ' + esc(f(a, 'Responsable'))).join(' — ')}</span></div><span>›</span></div>`;
+  return h;
+}
+function wireBanners() {
+  document.querySelectorAll('[data-ban]').forEach(b => b.onclick = () => { if (b.dataset.ban === 'borr') { S.sub.fac = 'Borradores'; go('facturas', 'Facturas pendientes'); } else { go('agenda', 'Agenda'); } });
+}
+
 V.inicio = () => {
   const P = Object.values(stock());
   const falt = P.filter(p => p.falta && p.usar !== 'NO');
-  const sem = viernes(hoy());
   const pend = rows('TALLER_REGISTROS').filter(r => f(r, 'Pagado') !== 'SI');
   const ped = rows('CHAPAS_PEDIDOS').filter(p => f(p, 'Estado') === 'Activo');
   const ag = rows('AGENDA').filter(a => String(f(a, 'Fecha')) >= hoy() && f(a, 'Estado') !== 'Hecho').sort((a, b) => String(f(a, 'Fecha') + f(a, 'Hora')).localeCompare(f(b, 'Fecha') + f(b, 'Hora'))).slice(0, 5);
   const trampas = P.filter(p => p.cat === 'Producto Terminado' && p.usar === 'SI' && /UV ?15W|UV30/.test(p.nombre));
-  return `<div class="g3" style="margin-bottom:12px">
-    <div class="kpi ${falt.length ? 'e' : 'o'}"><span class="mu">Bajo mínimo</span><b>${falt.length}</b></div>
+  // destacados
+  const venc = pendientes().filter(r => num(f(r, 'Días vencida')) > 0 && !gExcl('FAC', f(r, 'Factura')));
+  const ent = rows('ENTREGAS').filter(e => !/entregad|hecho|done/i.test(String(f(e, 'Estado'))));
+  const st = rows('ST_ORDENES').filter(o => f(o, 'Pagado') !== 'SI' && !/termin|hecho|cerrad/i.test(String(f(o, 'Estado') || '')));
+  const H = [
+    ['h1', 'facturas', 'Facturas pendientes', '🧾', 'Facturas vencidas', venc.length ? gs(venc.reduce((s, r) => s + num(f(r, 'Saldo')), 0)) : '✓ al día', venc.length ? venc.length + ' factura' + (venc.length > 1 ? 's' : '') + ' con atraso' : 'Nada vencido', 'Vencidas'],
+    ['h2', 'ventas', 'Ventas y logística', '🚚', 'Ventas y logística', rows('PEDIDOS').length || ent.length ? String(ent.length) : '—', rows('PEDIDOS').length || ent.length ? 'entregas pendientes' : 'Pedidos y entregas'],
+    ['h3', 'inv', '', '📦', 'Inventario', falt.length ? String(falt.length) : '✓', falt.length ? 'productos bajo el mínimo' : 'Stock en orden'],
+    ['h4', 'st', 'Servicio técnico', '🔧', 'Servicio técnico', rows('ST_ORDENES').length ? String(st.length) : '—', rows('ST_ORDENES').length ? 'órdenes abiertas' : 'Órdenes y técnicos']];
+  const MODS = [['inv', '📦', 'Inventario'], ['taller', '🛠️', 'Taller'], ['chapas', '🧱', 'Chapas'], ...MAS.filter(m => !m[3] || S.yo.admin).filter(m => m[0] !== 'cuenta')];
+  return `${bannersGerente()}
+  <div class="hero">${H.map(([c, v, t, ic, tt, nn, ss, sub]) => `<button class="${c}" data-hero="${v}|${esc(t)}|${sub || ''}"><span class="ic">${ic}</span><span class="tt">${tt}</span><span class="nn">${nn}</span><span class="ss">${ss}</span></button>`).join('')}</div>
+  <div class="card"><h3>Todos los módulos</h3><div class="mods">${MODS.map(([k, i, l]) => `<button data-mod="${k}|${esc(l)}"><span>${i}</span>${esc(l)}</button>`).join('')}</div></div>
+  <div class="g2" style="margin-bottom:12px">
     <div class="kpi ${pend.length ? 'w' : ''}"><span class="mu">Pagos taller pend.</span><b>${gs(pend.reduce((s, r) => s + num(f(r, 'Pago total')), 0))}</b></div>
     <div class="kpi"><span class="mu">Pedidos chapas</span><b>${ped.length}</b></div></div>
   <div class="card"><h3>Trampas terminadas</h3><div class="list">${trampas.map(p => `<div class="row">${thumb(p.id)}<span class="sp">${esc(p.nombre)}</span><b>${fmt(p.total)}</b></div>`).join('') || '<p class="mu">Sin datos</p>'}</div></div>
@@ -288,7 +330,12 @@ V.inicio = () => {
   ${falt.length ? `<div class="card"><h3>Faltantes</h3><div class="list">${falt.slice(0, 8).map(p => `<div class="row"><span class="sp">${esc(p.nombre)}</span><span class="tag e">${fmt(p.total)} / ${fmt(p.min)}</span></div>`).join('')}</div><br><button class="btn s sm" data-go="inv">Ver inventario</button></div>` : ''}
   <p class="mu" style="text-align:center">Actualizado ${esc(String(S.data.ts || '').replace('T', ' '))}</p>`;
 };
-W.inicio = () => document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { S.view = b.dataset.go; S.sub.inv = 'falt'; render(); });
+W.inicio = () => {
+  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { S.view = b.dataset.go; S.sub.inv = 'falt'; render(); });
+  document.querySelectorAll('[data-hero]').forEach(b => b.onclick = () => { const [v, t, sub] = b.dataset.hero.split('|'); if (v === 'facturas') S.sub.fac = sub || 'Vencidas'; if (v === 'inv') S.sub.inv = 'stock'; go(v, t); });
+  document.querySelectorAll('[data-mod]').forEach(b => b.onclick = () => { const [v, t] = b.dataset.mod.split('|'); go(v, ['inv', 'taller', 'chapas'].includes(v) ? '' : t); });
+  wireBanners();
+};
 
 // ─── Grupos de inventario (Dany 07/12) ───
 const GRUPOS = [['tr', 'Trampas con Lámina Adhesiva'], ['ins', 'Insectocutores / Otras marcas'], ['rep', 'Insumo para fabricación y repuestos'], ['ch', 'Chapas'], ['tal', 'Insumo fabricado en Taller ⚙️']];
@@ -742,7 +789,9 @@ V.agenda = () => {
   const A = rows('AGENDA').sort((a, b) => String(f(a, 'Fecha') + f(a, 'Hora')).localeCompare(f(b, 'Fecha') + f(b, 'Hora')));
   const fut = A.filter(a => String(f(a, 'Fecha')) >= hoy()), pas = A.filter(a => String(f(a, 'Fecha')) < hoy()).reverse().slice(0, 10);
   const it = a => `<div><div class="row"><b class="sp">${fD(f(a, 'Fecha'))} ${esc(f(a, 'Hora'))} · ${esc(f(a, 'Título'))}</b><span class="tag">${esc(f(a, 'Tipo'))}</span></div><span class="mu">${[f(a, 'Cliente'), f(a, 'Factura'), f(a, 'Monto') ? gs(f(a, 'Monto')) : '', f(a, 'Comentario')].filter(Boolean).map(esc).join(' · ')}</span></div>`;
-  return `<div class="card"><p class="mu">Agenda del equipo. Los eventos los carga Agente 001 en el calendario de dany022.ia; los cobros a crédito se avisan 3 días antes y el día del vencimiento.</p></div>
+  const AC = actividades(); const est = { Vencida: '🔴', Hoy: '🟡', 'Próxima': '🟢' };
+  const actHtml = AC.length ? fold('ag_odoo', `Actividades de Odoo en facturas (${AC.length})`, `<div class="list">${AC.map(a => `<div><div class="row"><b class="sp">${est[f(a, 'Estado')] || '📋'} ${esc(f(a, 'Resumen') || f(a, 'Tipo'))}</b><span class="tag ${f(a, 'Estado') === 'Vencida' ? 'e' : f(a, 'Estado') === 'Hoy' ? 'w' : 'o'}">${f(a, 'Estado') === 'Vencida' ? 'vencida ' + fD(f(a, 'Vence')) : f(a, 'Estado') === 'Hoy' ? 'hoy' : fD(f(a, 'Vence'))}</span></div><span class="mu">${esc(f(a, 'Tipo'))} · ${esc(f(a, 'Factura'))} · ${esc(f(a, 'Responsable'))}${f(a, 'Nota') ? ' · ' + esc(f(a, 'Nota')) : ''} · <a href="${esc(f(a, 'Link Odoo'))}" target="odoo_window" rel="noopener">Odoo</a></span></div>`).join('')}</div>`) : '';
+  return `<div class="card"><p class="mu">Agenda del equipo. Los eventos los carga Agente 001 en el calendario de dany022.ia; los cobros a crédito se avisan 3 días antes y el día del vencimiento.</p></div>${actHtml}
   <div class="card"><h3>Próximos</h3><div class="list">${fut.map(it).join('') || '<p class="mu">Nada agendado</p>'}</div></div>
   ${pas.length ? `<div class="card"><h3>Pasados</h3><div class="list">${pas.map(it).join('')}</div></div>` : ''}`;
 };
@@ -750,10 +799,13 @@ V.facturas = () => {
   const anu = new Set(facturas().filter(x => x.anulada).map(x => x.fiscal));
   const R0 = rows('FACTURAS_PENDIENTES').filter(r => !anu.has(f(r, 'N° fiscal'))); if (!R0.length) return tablaGen('FACTURAS_PENDIENTES', []);
   const c = corte(); const viejas = R0.filter(r => c && String(f(r, 'Fecha')).slice(0, 10) < c); const R = R0.filter(r => !c || String(f(r, 'Fecha')).slice(0, 10) >= c);
-  const t = S.sub.fac || 'Contado';
-  const L = (t === 'Anteriores' ? viejas : R.filter(r => f(r, 'Tipo') === t)).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
-  return `<div class="tabs">${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}${viejas.length ? `<button data-f="Anteriores" class="${t === 'Anteriores' ? 'on' : ''}">Antes del ${fD(c)} (${viejas.length})</button>` : ''}</div>
-  <div class="card"><b>${t === 'Anteriores' ? 'Saldo anterior al corte' : 'Saldo ' + t.toLowerCase()}: ${gs(L.filter(r => !gExcl('FAC', f(r, 'Factura'))).reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b>${(() => { const ex = L.filter(r => gExcl('FAC', f(r, 'Factura'))).length, ch = L.filter(r => gest('FAC', f(r, 'Factura')).cheque).length; return ex || ch ? `<p class="mu">${[ex && ex + ' no suman (incobrable / excluida)', ch && ch + ' con cheque diferido'].filter(Boolean).join(' · ')}</p>` : ''; })()}${t === 'Anteriores' ? '<p class="mu">Siguen abiertas en Odoo; no suman en cobranzas ni en el panel. Revisalas en la pestaña REVISION_ABIERTAS.</p>' : (c ? `<p class="mu">Facturas desde el ${fD(c)}.</p>` : '')}</div>` +
+  const t = S.sub.fac || 'Contado'; const B = borradores(); const VE = R.filter(r => num(f(r, 'Días vencida')) > 0);
+  const L = (t === 'Anteriores' ? viejas : t === 'Vencidas' ? VE : R.filter(r => f(r, 'Tipo') === t)).sort((a, b) => num(f(b, 'Días vencida')) - num(f(a, 'Días vencida')));
+  const tabs = `<div class="tabs">${B.length ? `<button data-f="Borradores" class="${t === 'Borradores' ? 'on' : ''}">🔴 Borradores (${B.length})</button>` : ''}<button data-f="Vencidas" class="${t === 'Vencidas' ? 'on' : ''}">Vencidas (${VE.length})</button>${['Contado', 'Crédito'].map(k => `<button data-f="${k}" class="${t === k ? 'on' : ''}">${k} (${R.filter(r => f(r, 'Tipo') === k).length})</button>`).join('')}${viejas.length ? `<button data-f="Anteriores" class="${t === 'Anteriores' ? 'on' : ''}">Antes del ${fD(c)} (${viejas.length})</button>` : ''}</div>`;
+  if (t === 'Borradores') return tabs + `<div class="card"><b>En borrador: ${gs(B.reduce((s, r) => s + num(f(r, 'Total')), 0))}</b><p class="mu">Todavía no tienen número fiscal ni cuentan como venta. Hay que validarlas o cancelarlas en Odoo.</p></div>` +
+    B.map(r => `<div class="card it"><div class="row"><b class="sp">${esc(f(r, 'Cliente'))}</b><span class="tag e">borrador${num(f(r, 'Días en borrador')) ? ' · ' + f(r, 'Días en borrador') + ' días' : ''}</span></div><p class="mu">${f(r, 'Fecha') ? 'Fecha ' + fD(f(r, 'Fecha')) + ' · ' : 'Sin fecha · '}creada ${fD(f(r, 'Creada'))} · ${esc(f(r, 'Vendedor'))}${f(r, 'Origen') ? ' · ' + esc(f(r, 'Origen')) : ''}</p><p><b>${gs(f(r, 'Total'))}</b> · <a href="${esc(f(r, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a></p></div>`).join('');
+  return tabs + `
+  <div class="card"><b>${t === 'Anteriores' ? 'Saldo anterior al corte' : t === 'Vencidas' ? 'Saldo vencido (contado y crédito)' : 'Saldo ' + t.toLowerCase()}: ${gs(L.filter(r => !gExcl('FAC', f(r, 'Factura'))).reduce((s, r) => s + num(f(r, 'Saldo')), 0))}</b>${(() => { const ex = L.filter(r => gExcl('FAC', f(r, 'Factura'))).length, ch = L.filter(r => gest('FAC', f(r, 'Factura')).cheque).length; return ex || ch ? `<p class="mu">${[ex && ex + ' no suman (incobrable / excluida)', ch && ch + ' con cheque diferido'].filter(Boolean).join(' · ')}</p>` : ''; })()}${t === 'Anteriores' ? '<p class="mu">Siguen abiertas en Odoo; no suman en cobranzas ni en el panel. Revisalas en la pestaña REVISION_ABIERTAS.</p>' : (c ? `<p class="mu">Facturas desde el ${fD(c)}.</p>` : '')}</div>` +
     L.map(r => {
       const d = num(f(r, 'Días vencida')); const ref = f(r, 'Factura'); const fis = f(r, 'N° fiscal') || ref; const cli = f(r, 'Cliente'); const g = gest('FAC', ref);
       const msg = `Buen dia, que tal. Te escribo de GastroNegocios/UVTrap para consultarte por el pago de la factura ${fis}, ${cli}, ${gs(f(r, 'Saldo'))}, con vencimiento en ${fD(f(r, 'Vencimiento'))}.\nQuedamos atentos para agendar el pago.`;
@@ -762,6 +814,8 @@ V.facturas = () => {
       <p><b class="sal">${gs(f(r, 'Saldo'))}</b>${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="odoo_window" rel="noopener">Odoo</a>` : ''}</p>
       ${(() => { const bk = (S.data.BANCO_FAC || []).find(x => String(x[0]) === String(ref)); return bk ? `<p style="margin-top:6px;font-size:13px"><span class="tag o">🏦 Posible cobro en banco</span> ${gs(bk[2])} el ${fD(bk[1])} · ${esc(bk[3])}${bk[4] ? ' · comp. ' + esc(bk[4]) : ''}${bk[5] > 1 ? ' <span class="mu">(' + bk[5] + ' transferencias con ese monto)</span>' : ''}</p>` : ''; })()}
       ${g.com ? `<p style="margin-top:4px;font-size:13px">💬 ${esc(g.com)} <span class="mu">— ${esc(g.por)}</span></p>` : ''}
+      ${(() => { const ch = chatter(ref); return ch ? `<p style="margin-top:4px;font-size:13px">🗨️ <b>Odoo:</b> ${esc(f(ch, 'Comentario'))} <span class="mu">— ${esc(f(ch, 'Autor'))}, ${fD(f(ch, 'Fecha'))}</span></p>` : ''; })()}
+      ${t === 'Vencidas' ? `<p class="mu" style="font-size:12px">${esc(f(r, 'Tipo'))}</p>` : ''}
       <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${waBtn(telCliente(cli), msg) || '<span class="mu" style="font-size:12px">Sin teléfono</span>'}<button class="btn ${g.com || g.cheque || g.excluir || g.incob ? 's' : 'g'} sm" data-gest="FAC|${esc(ref)}" data-det="${esc(fis + ' · ' + cli)}">${g.com || g.cheque || g.excluir || g.incob ? 'Editar gestión' : 'Anotar'}</button></div></div>`;
     }).join('');
 };
@@ -804,6 +858,8 @@ function panelExtra() {
   const ST = Object.values(stock()).filter(p => p.cat === 'Producto Terminado' && p.usar === 'SI');
   // H) Alertas
   const al = [];
+  const BR = borradores(); if (BR.length) al.push(['🔴', `${BR.length} factura${BR.length > 1 ? 's' : ''} en borrador sin validar`, gs(BR.reduce((s, r) => s + num(f(r, 'Total')), 0)) + ' · ' + BR.map(r => esc(f(r, 'Cliente'))).join(', '), 'e']);
+  const AV = actividades().filter(a => f(a, 'Estado') !== 'Próxima'); if (AV.length) al.push(['🟡', `${AV.length} actividad${AV.length > 1 ? 'es' : ''} de Odoo vencida${AV.length > 1 ? 's' : ''} o para hoy`, AV.slice(-3).map(a => esc(f(a, 'Resumen') || f(a, 'Tipo')) + ' (' + esc(f(a, 'Responsable')) + ', ' + fD(f(a, 'Vence')) + ')').join(' · '), 'w']);
   pedidosCh().filter(p => p.estado === 'Activo' && p.rest !== null && p.rest <= 5 && p.falt > 0).forEach(p => al.push(['🧱', `Chapas ANDIAMO · ${esc(p.nombre)}: faltan ${p.falt}`, p.rest < 0 ? `${-p.rest} días de atraso` : `vence en ${p.rest} días`, p.rest < 0 ? 'e' : 'w']));
   rows('IMPORTACIONES').filter(i => !/^Recibido/i.test(f(i, 'Estado'))).forEach(i => al.push(['🚢', `${esc(f(i, 'Producto'))}`, `${esc(f(i, 'Estado'))}${f(i, 'Pendientes') ? ' · ' + esc(f(i, 'Pendientes')) : ''}`, /SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w']));
   const lim = new Date(); lim.setDate(lim.getDate() + 7); const limS = lim.toISOString().slice(0, 10); const c0 = corte();

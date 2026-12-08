@@ -11,7 +11,7 @@ const TOKEN_DAYS = 30;
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
   'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES',
-  'GESTION','COMENTARIOS'];
+  'GESTION','COMENTARIOS','FACTURAS_BORRADOR','ACTIVIDADES','CHATTER'];
 const GESTION_H = ['Módulo', 'Referencia', 'Detalle', 'Cheque', 'No suma', 'Incobrable', 'Comentario', 'Actualizado por', 'Fecha'];
 const COMENT_H = ['Fecha', 'Usuario', 'Módulo', 'Referencia', 'Detalle', 'Comentario'];
 const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS', 'BANCO'];
@@ -755,6 +755,37 @@ function syncCore_() {
       return [r[2], r[1], r[3], r[5], r[6], venc, dias, r[11], r[8], r[9], r[15]];
     });
     logSync_('Odoo', 'FACTURAS_PENDIENTES', writeTab_('FACTURAS_PENDIENTES', pend), 'ok');
+
+    // ── Reglas del gerente: borradores, actividades vencidas y comentarios de Odoo ──
+    const sinHtml = s => String(val_(s)).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+    try {
+      const dr = sread_('account.invoice', [['type', '=', 'out_invoice'], ['state', '=', 'draft']], ['id', 'partner_id', 'user_id', 'amount_total', 'date_invoice', 'create_date', 'origin'], 'id desc', 200);
+      ensureTab_('FACTURAS_BORRADOR', ['ID', 'Cliente', 'Vendedor', 'Fecha', 'Creada', 'Total', 'Origen', 'Días en borrador', 'Link Odoo']);
+      logSync_('Odoo', 'FACTURAS_BORRADOR', writeTab_('FACTURAS_BORRADOR', dr.map(i => {
+        const cr = String(val_(i.create_date)).slice(0, 10);
+        return [i.id, m2o_(i.partner_id), m2o_(i.user_id), val_(i.date_invoice), cr, i.amount_total, val_(i.origin), cr ? Math.round((new Date(hoy + 'T12:00:00') - new Date(cr + 'T12:00:00')) / 864e5) : '', link(i.id)];
+      })), 'ok');
+    } catch (e) { logSync_('Odoo', 'FACTURAS_BORRADOR', 0, 'ERROR: ' + e.message); }
+    try {
+      const lim = Utilities.formatDate(new Date(Date.now() + 7 * 864e5), TZ, 'yyyy-MM-dd');
+      const ac = sread_('mail.activity', [['res_model', '=', 'account.invoice'], ['date_deadline', '<=', lim]], ['id', 'res_id', 'res_name', 'activity_type_id', 'summary', 'note', 'date_deadline', 'user_id'], 'date_deadline asc', 300);
+      const num = {}; invs.forEach(i => num[i.id] = fiscal_(i) || val_(i.number));
+      ensureTab_('ACTIVIDADES', ['ID', 'Factura', 'ID factura', 'Tipo', 'Resumen', 'Nota', 'Vence', 'Responsable', 'Estado', 'Link Odoo']);
+      logSync_('Odoo', 'ACTIVIDADES', writeTab_('ACTIVIDADES', ac.map(a => {
+        const d = val_(a.date_deadline); const est = d < hoy ? 'Vencida' : d === hoy ? 'Hoy' : 'Próxima';
+        return [a.id, num[a.res_id] || val_(a.res_name), a.res_id, m2o_(a.activity_type_id), sinHtml(a.summary), sinHtml(a.note).slice(0, 300), d, m2o_(a.user_id), est, link(a.res_id)];
+      })), 'ok');
+    } catch (e) { logSync_('Odoo', 'ACTIVIDADES', 0, 'ERROR: ' + e.message); }
+    try {
+      const abiertas = rowsF.filter(r => r[10] === 'Abierta' && Number(r[9]) > 0 && ok(r)); const nro = {}; abiertas.forEach(r => nro[r[0]] = r[2]);
+      const idsA = abiertas.map(r => r[0]); const ult = {};
+      for (let i = 0; i < idsA.length; i += 150) {
+        sread_('mail.message', [['model', '=', 'account.invoice'], ['res_id', 'in', idsA.slice(i, i + 150)], ['message_type', 'in', ['comment', 'email']]], ['res_id', 'body', 'author_id', 'date'], 'date desc', 2000)
+          .forEach(m => { const t = sinHtml(m.body); if (t && !ult[m.res_id]) ult[m.res_id] = [nro[m.res_id], m.res_id, val_(m.date), m2o_(m.author_id), t.slice(0, 400)]; });
+      }
+      ensureTab_('CHATTER', ['Factura', 'ID factura', 'Fecha', 'Autor', 'Comentario']);
+      logSync_('Odoo', 'CHATTER', writeTab_('CHATTER', Object.values(ult)), 'ok');
+    } catch (e) { logSync_('Odoo', 'CHATTER', 0, 'ERROR: ' + e.message); }
 
     // ── Clientes ──
     const cli = {};
