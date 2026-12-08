@@ -435,6 +435,17 @@ const ACTIONS = {
   },
 
   // Solicitud de compra por faltante: crea el presupuesto (borrador) en Odoo con el último proveedor y precio
+  // Marca actividades de Odoo como hechas (solo admin): queda registrado en el chatter de la factura
+  actividadHecha: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const ids = (b.ids || []).map(Number).filter(Boolean);
+    if (!ids.length) throw new Error('Faltan las actividades');
+    odoo_('mail.activity', 'action_feedback', [ids], { feedback: b.feedback || ('Marcada como hecha desde la app UVTRAP TEAM por ' + u.u) });
+    const t = table_('ACTIVIDADES'); const s = sh_('ACTIVIDADES');
+    for (let i = t.r.length - 1; i >= 0; i--) if (ids.indexOf(Number(t.r[i][0])) >= 0) s.deleteRow(i + 2);
+    return { hechas: ids.length };
+  },
+
   solicitud: function (b, u) {
     let po = '', prov = b.prov || '', estado = 'Pendiente', com = b.com || '', poId = '';
     if (b.id && num_(b.cant) > 0) {
