@@ -170,6 +170,11 @@ const ACTIONS = {
       const c = table_('COMISIONES'); const iv = ci_(c.h, 'Visible para');
       d.COMISIONES = { h: c.h, r: c.r.filter(r => u.admin || String(r[iv]).toLowerCase() === u.u.toLowerCase()) };
     } catch (e) { d.COMISIONES = { h: [], r: [] }; }
+    // Comisiones por vendedor (COM_*): cada uno ve solo lo suyo; el admin ve todo
+    ['COM_VENDEDORES', 'COM_FACTURAS', 'COM_LINEAS', 'COM_RENDIR'].forEach(n => {
+      try { const t = table_(n); const iu = ci_(t.h, 'Usuario'); d[n] = { h: t.h, r: t.r.filter(r => u.admin || String(r[iu]).toLowerCase() === u.u.toLowerCase()) }; }
+      catch (e) { d[n] = { h: [], r: [] }; }
+    });
     try {
       const inf = table_('INFORMES'); const iv = ci_(inf.h, 'Visible para');
       d.INFORMES = { h: inf.h, r: inf.r.filter(r => u.admin || !r[iv] || String(r[iv]).toLowerCase().split(/[,;]\s*/).indexOf(u.u.toLowerCase()) >= 0) };
@@ -427,6 +432,30 @@ const ACTIONS = {
     }
     nx[7] = u.u; nx[8] = ahora_();
     if (i >= 0) s.getRange(i + 2, 1, 1, 9).setValues([nx]); else append_('GESTION', [nx]);
+    return true;
+  },
+  // ── Comisiones: transferencias "a rendir" (solo admin) ──
+  comRendir: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const monto = Math.round(num_(b.monto)); if (!b.usuario || !b.fecha || !(monto > 0)) throw new Error('Completá la fecha y un monto mayor a cero');
+    ensureTab_('COM_RENDIR', COM_RENDIR_H);
+    const t = table_('COM_RENDIR'); const io = ci_(t.h, 'Operación');
+    if (b.op && t.r.some(r => String(r[io]) === String(b.op))) throw new Error('Esa operación ya está en la lista');
+    append_('COM_RENDIR', [[uid_('CR'), b.usuario, b.fecha, '', b.op || '', monto, b.concepto || 'Carga manual', 'manual', "'" + String(b.fecha).slice(0, 7), '', u.u, b.com || '']]);
+    return true;
+  },
+  comExcluir: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const t = table_('COM_RENDIR'); const i = t.r.findIndex(r => r[0] === b.id); if (i < 0) throw new Error('No existe');
+    const ie = ci_(t.h, 'Excluida'); const v = t.r[i][ie] === 'SI' ? '' : 'SI';
+    sh_('COM_RENDIR').getRange(i + 2, ie + 1).setValue(v);
+    return v;
+  },
+  comBorrar: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const t = table_('COM_RENDIR'); const i = t.r.findIndex(r => r[0] === b.id); if (i < 0) throw new Error('No existe');
+    if (t.r[i][ci_(t.h, 'Origen')] !== 'manual') throw new Error('Solo se borran cargas manuales; las del banco se excluyen');
+    sh_('COM_RENDIR').deleteRow(i + 2);
     return true;
   },
   // Comentario suelto en cualquier módulo (clientes, proveedores, importaciones, compras, chapas…)
@@ -865,6 +894,9 @@ function syncCore_() {
     // ── Ventas y logística: facturas (borrador o validadas) desde la fecha de inicio, con su hora de ingreso ──
     try { syncLogistica_(link); } catch (e) { logSync_('Odoo', 'LOG_PEDIDOS', 0, 'ERROR: ' + e.message); }
 
+    // ── Comisiones por vendedor (COM_FACTURAS, COM_LINEAS) y "a rendir" desde el banco ──
+    try { syncComisiones_(); } catch (e) { logSync_('Odoo', 'COM_FACTURAS', 0, 'ERROR: ' + e.message); }
+
     props_().setProperty('ULTIMA_SYNC', ahora_());
     try { conciliar_(); } catch (e) { logSync_('Banco', 'CONCILIAR', 0, 'ERROR: ' + e.message); }
     try { if (!props_().getProperty('IMG_SYNC') || props_().getProperty('IMG_SYNC') < hoy) syncImagenes_(); } catch (e) { logSync_('Odoo', 'IMAGENES', 0, 'ERROR: ' + e.message); }
@@ -901,6 +933,66 @@ function syncLogistica_(link) {
   ensureTab_('LOG_LINEAS', ['ID factura', 'ID producto', 'Producto', 'Cantidad']);
   logSync_('Odoo', 'LOG_LINEAS', writeTab_('LOG_LINEAS', L), 'ok');
   ensureTab_('LOG_SALIDAS', LOG_SAL_H);
+}
+
+// ═════════════════════════ COMISIONES ═════════════════════════
+// COM_VENDEDORES: un vendedor por fila (usuario de la app, ID de Odoo, desde cuándo, cómo aparece en el banco).
+// Copiado del artefacto "Comisiones Manuel Florentin" el 08/12/2026; desde ahí se actualiza en la app.
+const COM_VEND_H = ['Usuario', 'ID Odoo', 'Nombre', 'Desde', 'Nombres en banco', 'Alias en concepto', 'Rendir desde banco desde'];
+const COM_FAC_H = ['Usuario', 'ID', 'Número Odoo', 'N° fiscal', 'Fecha', 'Cliente', 'Sin IVA', 'Total', 'Estado', 'Origen', 'Anulada (NC)', 'Saldo', 'Crédito', 'Vence'];
+const COM_LIN_H = ['Usuario', 'ID factura', 'ID producto', 'Cantidad', 'Precio', 'Subtotal'];
+const COM_RENDIR_H = ['ID', 'Usuario', 'Fecha', 'Hora', 'Operación', 'Monto', 'Concepto', 'Origen', 'Mes', 'Excluida', 'Registrado por', 'Comentario'];
+function syncComisiones_() {
+  let V; try { V = table_('COM_VENDEDORES'); } catch (e) { return 0; }
+  const iu = ci_(V.h, 'Usuario'), ii = ci_(V.h, 'ID Odoo'), id = ci_(V.h, 'Desde'), ib = ci_(V.h, 'Nombres en banco'), ia = ci_(V.h, 'Alias en concepto'), ir = ci_(V.h, 'Rendir desde');
+  const vend = V.r.filter(r => r[iu] && r[ii]);
+  if (!vend.length) return 0;
+  const F = [], L = [];
+  vend.forEach(v => {
+    const usr = String(v[iu]), sid = Number(v[ii]), desde = String(v[id] || '2026-06-01').slice(0, 10);
+    const invs = sread_('account.invoice', [['type', '=', 'out_invoice'], ['user_id', '=', sid], ['state', '!=', 'draft'], ['date_invoice', '>=', desde]],
+      ['id', 'number', 'numeracion', 'date_invoice', 'partner_id', 'amount_untaxed', 'amount_total', 'state', 'origin', 'refund_invoice_ids', 'residual', 'credito', 'date_due'], 'date_invoice asc');
+    const ncs = sread_('account.invoice', [['type', '=', 'out_refund'], ['name', 'ilike', 'anulaci'], ['date_invoice', '>=', desde]], ['refund_invoice_id'], 'id asc');
+    const anul = {}; ncs.forEach(n => { const x = m2oId_(n.refund_invoice_id); if (x) anul[x] = 1; });
+    invs.forEach(i => {
+      const nc = (Array.isArray(i.refund_invoice_ids) && i.refund_invoice_ids.length > 0) || anul[i.id];
+      F.push([usr, i.id, val_(i.number), fiscal_(i), val_(i.date_invoice), m2o_(i.partner_id).replace(/\s+/g, ' ').trim(), i.amount_untaxed, i.amount_total, i.state, val_(i.origin),
+        nc ? 'SI' : '', i.residual, i.credito ? 'SI' : '', val_(i.date_due)]);
+    });
+    const ids = invs.map(i => i.id);
+    for (let k = 0; k < ids.length; k += 200) {
+      sread_('account.invoice.line', [['invoice_id', 'in', ids.slice(k, k + 200)]], ['invoice_id', 'product_id', 'quantity', 'price_unit', 'price_subtotal'], 'id asc')
+        .forEach(l => { if (l.product_id) L.push([usr, m2oId_(l.invoice_id), m2oId_(l.product_id), l.quantity, l.price_unit, l.price_subtotal]); });
+    }
+  });
+  ensureTab_('COM_FACTURAS', COM_FAC_H); logSync_('Odoo', 'COM_FACTURAS', writeTab_('COM_FACTURAS', F), 'ok');
+  ensureTab_('COM_LINEAS', COM_LIN_H); logSync_('Odoo', 'COM_LINEAS', writeTab_('COM_LINEAS', L), 'ok');
+  // "a rendir" desde el banco: egresos con concepto "a rendir" o "adelanto" (no movilidad) al vendedor o a quien cobra por él
+  let n = 0;
+  try {
+    const B = table_('BANCO'); const bF = ci_(B.h, 'Fecha'), bH = ci_(B.h, 'Hora'), bT = ci_(B.h, 'Tipo'), bM = ci_(B.h, 'Monto'), bC = ci_(B.h, 'Contraparte'), bK = ci_(B.h, 'Concepto'), bO = ci_(B.h, 'Comprobante');
+    let R; try { R = table_('COM_RENDIR'); } catch (e) { ensureTab_('COM_RENDIR', COM_RENDIR_H); R = table_('COM_RENDIR'); }
+    const io = ci_(R.h, 'Operación'); const ya = {}; R.r.forEach(r => { if (r[io]) ya[String(r[io])] = 1; });
+    const rows = [];
+    vend.forEach(v => {
+      const desde = String(v[ir] || '').slice(0, 10); if (!desde) return;
+      const nombres = String(v[ib] || '').split(/[;,]/).map(normN_).filter(Boolean);
+      const alias = String(v[ia] || '').split(/[;,]/).map(normN_).filter(Boolean);
+      B.r.forEach(r => {
+        if (r[bT] !== 'Egreso' || String(r[bF]).slice(0, 10) < desde) return;
+        const con = String(r[bK] || ''); if (!/a\s*rendir|adelanto/i.test(con) || /movilidad|mobilidad/i.test(con)) return;
+        const cp = ' ' + normN_(r[bC]) + ' ', cn = ' ' + normN_(con) + ' ';
+        const ok = nombres.some(x => x.split(' ').every(w => cp.indexOf(' ' + w + ' ') >= 0)) || alias.some(x => cn.indexOf(' ' + x + ' ') >= 0);
+        const op = String(r[bO] || ''); if (!ok || !op || ya[op]) return;
+        ya[op] = 1; const fe = String(r[bF]).slice(0, 10);
+        rows.push([uid_('CR'), String(v[iu]), fe, "'" + String(r[bH] || ''), op, num_(r[bM]), con, 'banco', "'" + fe.slice(0, 7), '', 'Agente 001 (banco)', '']);
+      });
+    });
+    rows.sort((a, b) => String(a[2] + a[3]).localeCompare(b[2] + b[3]));
+    append_('COM_RENDIR', rows); n = rows.length;
+    if (n) logSync_('Banco', 'COM_RENDIR', n, 'ok');
+  } catch (e) { logSync_('Banco', 'COM_RENDIR', 0, 'ERROR: ' + e.message); }
+  return F.length;
 }
 
 // Miniaturas de productos (Odoo image_small) en la pestaña IMAGENES — una vez por día

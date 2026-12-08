@@ -933,7 +933,375 @@ W.ventas = () => {
   });
 };
 V.st = () => tablaGen('ST_ORDENES', ['RMA Odoo', 'Cliente', 'Fecha asignada', 'Hora', 'Técnico', 'Monto a pagar', 'Pagado']);
-V.comisiones = () => tablaGen('COMISIONES', ['Período', 'Factura', 'Cliente', 'Monto cobrado', 'Comisión', 'Estado'], 'Se completa con la sincronización de Odoo (próxima etapa). Solo lo ve la persona etiquetada y el administrador.');
+// ─── Comisiones (copiado del artefacto "Comisiones Manuel Florentin" el 08/12/2026; desde ahí se actualiza en la app) ───
+// Datos: COM_VENDEDORES (config), COM_FACTURAS y COM_LINEAS (Odoo, cada 30 min), COM_RENDIR (transferencias "a rendir"),
+// FACTURAS_ANULADAS (anulaciones manuales compartidas). Cada vendedor ve solo lo suyo; el admin ve todo.
+// REGLA DE COMISIÓN: una sola tasa por factura, sobre el total sin IVA.
+//   hasta 10/2026 → 7% si el cliente es distribuidor (fumigador o revendedor), 9% al resto
+//   11/2026 → 9% para todos · 12/2026 → 10% para todos (aguinaldo) · desde 01/2027 → 9% para todos (tasa unificada)
+const CM_DIST = ["AGROGREEN S.A.", "EL MEJOR S.R.L.", "FUMISAN S.A.", "José Jara", "Fumiar S.A.", "FUMICAT S.R.L.", "Paulo Villalba",
+  "CONSTRULUZ TRADING S.A.", "Gustavo Sanabria", "Edgar Juilfs González", "Complementa SRL", "BETTER SERVICE",
+  "FUMISA S.A.", "Álvaro García", "MEGA LIGHT E.A.S.", "LSG Consultoría Agrícola y Fumigaciones EAS", "Hernan Lezcano",
+  "Tomas Javier Britos", "Jessica Andréa Cabrera", "Agrofield S.R.L.", "Liz Viviana Orue", "Nelson Gaona", "Diego Adorno", "Pedro Benítez"];
+const cmNorm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const CM_DSET = new Set(CM_DIST.map(cmNorm));
+const cmDist = c => CM_DSET.has(cmNorm(c));
+const cmTasa = (cli, fe) => { const ym = String(fe || '').slice(0, 7); if (ym >= '2027-01') return 9; if (ym === '2026-12') return 10; if (ym === '2026-11') return 9; return cmDist(cli) ? 7 : 9; };
+const cmRegla = ym => ym >= '2027-01' ? '9% para todos (tasa unificada)' : ym === '2026-12' ? '10% para todos (aguinaldo)' : ym === '2026-11' ? '9% para todos' : '7% a distribuidores, 9% al resto';
+// agrupación de productos (solo para el conteo de unidades)
+const CM_G = { 64: 'trampa', 139: 'trampa', 33: 'lamina', 34: 'lamina', 32: 'tubo', 35: 'reactancia', 87: 'mata', 89: 'rocket', 111: 'lam3', 81: 'tuboOtro', 83: 'tuboOtro', 51: 'servicio', 80: 'servicio', 152: 'trampa15', 69: 'trampa15', 137: 'alambre' };
+const CM_PN = { trampa: 'Trampas UV30W', trampa15: 'Trampas UV15W', alambre: 'Alambres sujeta trampa', mata: 'Mata Insectos 30W GC2-30', rocket: 'Trampas Rocket GF-7CN', lamina: 'Láminas adhesivas', lam3: 'Láminas amarillas 3 cuerpos', tubo: 'Tubos UV-A 15W', tuboOtro: 'Tubos UV 10W y 20W', reactancia: 'Reactancias', servicio: 'Servicios técnicos e instalaciones' };
+const CM_MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const cmOdoo = id => 'https://www.uv-trap.com/web#id=' + id + '&model=account.invoice&view_type=form';
+const cmPct = v => v.toLocaleString('es-PY', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+function cmVend() { return rows('COM_VENDEDORES').filter(v => f(v, 'Usuario')); }
+function cmUser() {
+  const V = cmVend(); if (!V.length) return null;
+  const k = S.sub.comU || (V.find(v => String(f(v, 'Usuario')).toLowerCase() === String(S.yo.u).toLowerCase()) || V[0]);
+  return typeof k === 'string' ? (V.find(v => f(v, 'Usuario') === k) || V[0]) : k;
+}
+function cmMonths(desde) {
+  const out = []; let [y, m] = String(desde || '2026-06').slice(0, 7).split('-').map(Number); const [ty, tm] = hoy().split('-').map(Number);
+  while (y < ty || (y === ty && m <= tm)) {
+    const key = y + '-' + String(m).padStart(2, '0'); const last = new Date(y, m, 0).getDate();
+    out.push({ key, label: CM_MES[m - 1] + ' ' + y, short: CM_MES[m - 1].slice(0, 3), s: key + '-01', e: key + '-' + String(last).padStart(2, '0') });
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+let CM_ST = !!ls.get('uvt_com_st'); // contar también "ST a rendir" (preferencia de este celular)
+// arma todo el modelo del vendedor
+function cmModel() {
+  const V = cmUser(); if (!V) return null;
+  const U = f(V, 'Usuario');
+  const man = new Set(rows('FACTURAS_ANULADAS').map(r => String(f(r, 'ID factura'))));
+  const L = {}; rows('COM_LINEAS').filter(l => f(l, 'Usuario') === U).forEach(l => (L[String(f(l, 'ID factura'))] = L[String(f(l, 'ID factura'))] || []).push(l));
+  const inv = rows('COM_FACTURAS').filter(r => f(r, 'Usuario') === U).map(r => {
+    const id = String(f(r, 'ID')), fe = String(f(r, 'Fecha')).slice(0, 10), cli = f(r, 'Cliente') || '—', st = f(r, 'Estado');
+    const sub = num(f(r, 'Sin IVA')), tasa = cmTasa(cli, fe), cancel = st === 'cancel', nc = f(r, 'Anulada (NC)') === 'SI';
+    const prod = {}; if (!cancel) (L[id] || []).forEach(l => { const g = CM_G[num(f(l, 'ID producto'))]; if (g) prod[g] = (prod[g] || 0) + num(f(l, 'Cantidad')); });
+    const fis = f(r, 'N° fiscal') || f(r, 'Número Odoo') || '—';
+    return { id, fe, ym: fe.slice(0, 7), fiscal: fis, num: f(r, 'Número Odoo'), origin: f(r, 'Origen') || '—', cli, total: num(f(r, 'Total')), sub, st,
+      residual: num(f(r, 'Saldo')), credito: f(r, 'Crédito') === 'SI', due: String(f(r, 'Vence')).slice(0, 10), tasa, dist: cmDist(cli),
+      com: cancel ? 0 : sub * tasa / 100, prod, cancel, nc, man: man.has(id), off: cancel || nc || man.has(id) };
+  });
+  const R = rows('COM_RENDIR').filter(r => f(r, 'Usuario') === U).map(r => {
+    const fe = String(f(r, 'Fecha')).slice(0, 10), mes = String(f(r, 'Mes') || fe).slice(0, 7), con = String(f(r, 'Concepto'));
+    const st = /^\s*st\b/i.test(con), exc = f(r, 'Excluida') === 'SI';
+    return { id: f(r, 'ID'), fe, hora: String(f(r, 'Hora') || '').slice(0, 5), op: String(f(r, 'Operación') || ''), monto: num(f(r, 'Monto')), con, src: f(r, 'Origen'), mes,
+      st, exc, counted: !exc && (CM_ST || !st), moved: fe.slice(0, 7) !== mes, nota: f(r, 'Comentario'), por: f(r, 'Registrado por') };
+  }).sort((a, b) => (a.fe + a.hora).localeCompare(b.fe + b.hora));
+  const M = cmMonths(f(V, 'Desde'));
+  return { V, U, nombre: f(V, 'Nombre') || U, inv, R, M };
+}
+function cmCalc(md, key) {
+  const invs = md.inv.filter(i => i.ym === key); const vis = invs.filter(i => !i.off);
+  const s = { n: vis.length, paidN: 0, tot: 0, sub: 0, c7: 0, c9: 0, c10: 0, cp: 0, pot: 0, prod: {}, best: { n: '—', t: 0 }, anulN: invs.length - vis.length };
+  vis.forEach(i => {
+    s.tot += i.total; s.sub += i.sub; s.pot += i.com; if (i.tasa === 7) s.c7 += i.com; else if (i.tasa === 10) s.c10 += i.com; else s.c9 += i.com;
+    if (i.st === 'paid') { s.paidN++; s.cp += i.com; }
+    Object.entries(i.prod).forEach(([g, q]) => s.prod[g] = (s.prod[g] || 0) + q);
+    if (i.total > s.best.t) s.best = { n: i.cli, t: i.total };
+  });
+  const rr = md.R.filter(r => r.mes === key); s.rendirL = rr; s.rendir = rr.filter(r => r.counted).reduce((a, r) => a + r.monto, 0); s.rendirN = rr.filter(r => r.counted).length;
+  return s;
+}
+const cmPend = invs => invs.filter(i => !i.off && i.st !== 'paid').map(i => ({ ...i, dias: i.due ? dias(i.due) : 0 })).sort((a, b) => b.dias - a.dias);
+const cmPill = (cls, t) => `<span class="tag ${cls}">${t}</span>`;
+function cmKpis(it) { return `<div class="g2" style="margin-bottom:12px">${it.map(([l, v, sub, c]) => `<div class="kpi ${c || ''}"><span class="mu">${l}</span><b>${v}</b><span class="mu">${sub || ''}</span></div>`).join('')}</div>`; }
+function cmFilaPend(p, mes) {
+  return `<tr>${mes ? `<td>${CM_MES[+p.fe.slice(5, 7) - 1]}</td>` : ''}<td><a href="${cmOdoo(p.id)}" target="odoo_window" rel="noopener"><b>${esc(p.fiscal)}</b></a><br><span class="mu">${esc(p.origin)}</span></td>
+    <td>${esc(p.cli)}</td><td>${p.credito ? 'Crédito' : 'Contado'}</td><td>${fD(p.due)}</td><td>${p.dias > 0 ? cmPill(p.dias > 30 ? 'e' : 'w', p.dias + ' d') : cmPill('o', 'al día')}</td>
+    <td class="n">${gs(p.residual || p.total)}</td><td class="n" style="color:var(--wa)">${gs(p.com)}</td></tr>`;
+}
+
+function cmMes(md, mo) {
+  const s = cmCalc(md, mo.key); const invs = md.inv.filter(i => i.ym === mo.key); const saldo = s.pot - s.rendir; const adm = S.yo.admin;
+  const kp = cmKpis([
+    ['Facturado', gs(s.tot), `${s.n} facturas${s.anulN ? ' · ' + s.anulN + ' anulada' + (s.anulN > 1 ? 's' : '') : ''}`],
+    ['Comisión del mes', gs(s.pot), `${gs(s.cp)} ya cobradas`, 'o'],
+    ['A rendir (banco)', gs(s.rendir), `${s.rendirN} transferencias`, 'e'],
+    [saldo >= 0 ? 'Saldo a favor de ' + esc(md.U) : esc(md.U) + ' debe rendir', gs(Math.abs(saldo)), 'comisión del mes − a rendir', saldo >= 0 ? 'o' : 'e']]);
+  // facturas
+  let sT = 0, sC = 0, sCp = 0;
+  const filas = invs.map(i => {
+    if (!i.off) { sT += i.total; sC += i.com; if (i.st === 'paid') sCp += i.com; }
+    const why = i.cancel ? 'Cancelada' : i.nc ? 'Anulada (NC)' : i.man ? 'Anulada (manual)' : '';
+    const est = i.off ? cmPill('e', why) : i.st === 'paid' ? cmPill('o', 'Cobrada') : cmPill('w', 'Pendiente');
+    const btn = adm && !i.cancel && !i.nc ? `<button class="btn ${i.man ? 's' : 'g'} sm" data-cman="${esc(i.id)}" data-fis="${esc(i.fiscal)}" data-cli="${esc(i.cli)}">${i.man ? '↩' : '✕'}</button>` : '';
+    return `<tr style="${i.off ? 'opacity:.45;text-decoration:line-through' : i.st !== 'paid' ? 'background:var(--wal)' : ''}"><td><a href="${cmOdoo(i.id)}" target="odoo_window" rel="noopener"><b>${esc(i.fiscal)}</b></a><br><span class="mu">${esc(i.origin)} · ${fD(i.fe)}</span></td>
+      <td>${esc(i.cli)}${i.dist ? ' ' + cmPill('', 'dist.') : ''}</td><td class="n">${gs(i.total)}</td><td>${i.off ? '—' : cmPill('', i.tasa + '%')}</td><td>${est}</td>
+      <td class="n" style="color:${i.off ? 'inherit' : i.st === 'paid' ? 'var(--ok)' : 'var(--wa)'}">${i.off ? '—' : gs(i.com)}</td><td>${btn}</td></tr>`;
+  }).join('');
+  const tFac = fold('cm_fac', `Facturas del mes (${invs.length})`, invs.length ? `<p class="mu" style="margin-bottom:6px">${esc(cmRegla(mo.key))} · anuladas excluidas · <b style="color:var(--wa)">fondo ámbar = no cobrada, su comisión igual cuenta</b></p>
+    <div class="tw"><table><tr><th>N° fiscal</th><th>Cliente</th><th class="n">Monto</th><th>Tasa</th><th>Estado</th><th class="n">Comisión</th><th></th></tr>${filas}
+    <tr><td colspan="2"><b>Totales válidos</b></td><td class="n"><b>${gs(sT)}</b></td><td></td><td></td><td class="n"><b style="color:var(--ok)">${gs(sC)}</b><br><span class="mu">cobrada ${gs(sCp)} · pendiente ${gs(sC - sCp)}</span></td><td></td></tr></table></div>` : `<p class="mu">Sin facturas en ${mo.label}.</p>`);
+  // pendientes
+  const ps = cmPend(invs); const pCom = ps.reduce((a, p) => a + p.com, 0), pSal = ps.reduce((a, p) => a + (p.residual || p.total), 0);
+  const tPend = ps.length ? `<div class="card" style="background:var(--wal);border-color:transparent"><h3>Pendientes de cobro que ya comisionan (${ps.length})</h3>
+    <p style="font-size:13px;margin-bottom:8px">De la comisión de ${mo.label} hay <b>${gs(pCom)}</b> que corresponde a facturas todavía sin cobrar, por <b>${gs(pSal)}</b> de saldo. La comisión se cuenta igual, porque corresponde por factura emitida.</p>
+    <div class="tw"><table><tr><th>N° fiscal</th><th>Cliente</th><th>Cond.</th><th>Vence</th><th>Atraso</th><th class="n">Saldo</th><th class="n">Comisión</th></tr>${ps.map(p => cmFilaPend(p)).join('')}
+    <tr><td colspan="5"><b>TOTAL</b></td><td class="n"><b>${gs(pSal)}</b></td><td class="n"><b>${gs(pCom)}</b></td></tr></table></div></div>` : '';
+  // productos y destacados
+  const pr = Object.entries(CM_PN).filter(([g]) => s.prod[g] > 0).map(([g, n]) => `<div class="row"><span class="sp">${n}</span><b>${fmt(Math.round(s.prod[g]))} ${g === 'servicio' ? 'serv.' : 'u.'}</b></div>`).join('') || '<p class="mu">Sin productos comisionables</p>';
+  const tProd = `<div class="g2" style="margin-bottom:12px"><div class="card" style="margin:0"><h3>Productos vendidos</h3>${pr}</div>
+    <div class="card" style="margin:0"><h3>Destacados</h3><div class="row"><span class="sp mu">Mejor cliente</span><b style="text-align:right">${esc(s.best.n)}</b></div>
+    <div class="row"><span class="sp mu">Factura más alta</span><b>${gs(s.best.t)}</b></div><div class="row"><span class="sp mu">Tasa de cobro</span><b>${s.n ? Math.round(s.paidN / s.n * 100) : 0}%</b></div></div></div>`;
+  // a rendir
+  const rr = s.rendirL; const hasST = rr.some(r => r.st);
+  const fR = rr.map(r => {
+    const tags = (r.src === 'manual' ? cmPill('', 'manual') : '') + (r.st ? ' ' + cmPill('', 'ST · ' + (CM_ST ? 'se cuenta' : 'no se cuenta')) : '') + (r.src === 'prev' ? ' ' + cmPill('', 'versión anterior') : '') + (r.src === 'cheque' ? ' ' + cmPill('', 'cheque') : '')
+      + (r.moved ? ' ' + cmPill('w', 'enviada el ' + fD(r.fe) + ', imputada a este mes') : '') + (r.exc ? ' ' + cmPill('e', 'no cuenta') : '');
+    const b = adm ? (r.src === 'manual' ? `<button class="btn d sm" data-cdel="${esc(r.id)}">Borrar</button>` : `<button class="btn ${r.exc ? 's' : 'g'} sm" data-cexc="${esc(r.id)}">${r.exc ? 'Incluir' : 'Excluir'}</button>`) : '';
+    return `<tr style="${r.counted ? '' : 'opacity:.5'}"><td>${fD(r.fe)}${r.hora ? ' <span class="mu">' + esc(r.hora) + '</span>' : ''}</td><td class="mu" style="font-size:12px">${esc(r.op) || '—'}</td>
+      <td>${esc(r.con)} ${tags}${r.nota ? '<br><span class="mu">' + esc(r.nota) + '</span>' : ''}</td><td class="n" style="color:var(--er)">${gs(r.monto)}</td><td>${b}</td></tr>`;
+  }).join('');
+  const tRend = fold('cm_rend', `A rendir (${rr.length})`, `<div class="row" style="margin-bottom:6px">${hasST ? `<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm_st" style="width:auto" ${CM_ST ? 'checked' : ''}> Contar también "ST a rendir"</label>` : ''}<span class="sp"></span>${adm ? '<button class="btn s sm" id="cm_add">➕ Agregar</button>' : ''}</div>
+    ${rr.length ? `<div class="tw"><table><tr><th>Fecha</th><th>Operación</th><th>Concepto</th><th class="n">Monto</th><th></th></tr>${fR}<tr><td colspan="3"><b>Total a rendir</b></td><td class="n"><b style="color:var(--er)">${gs(s.rendir)}</b></td><td></td></tr></table></div>` : `<p class="mu">Sin transferencias "a rendir" en ${mo.label}.</p>`}
+    <p class="mu" style="margin-top:6px">Las transferencias nuevas con concepto "a rendir" o "adelanto" (no movilidad) a ${esc(md.nombre)} se suman solas desde el banco en cada sincronización.</p>`);
+  // saldo
+  const tBal = `<div class="g2"><div class="card" style="margin:0"><h3>Saldo del mes</h3>
+    ${s.c7 ? `<div class="row"><span class="sp">Comisión 7% (distribuidores)</span>${gs(s.c7)}</div>` : ''}${s.c9 ? `<div class="row"><span class="sp">Comisión 9%</span>${gs(s.c9)}</div>` : ''}${s.c10 ? `<div class="row"><span class="sp">Comisión 10% (aguinaldo)</span>${gs(s.c10)}</div>` : ''}
+    <div class="row"><span class="sp">Comisión total (${s.n} facturas)</span><b style="color:var(--ok)">${gs(s.pot)}</b></div><div class="row"><span class="sp">− A rendir</span><b style="color:var(--er)">${gs(s.rendir)}</b></div>
+    <div class="row" style="border-top:1px solid var(--bd);margin-top:6px;padding-top:6px"><b class="sp">${saldo >= 0 ? 'Saldo a favor de ' + esc(md.U) : esc(md.U) + ' debe rendir'}</b><b style="color:${saldo >= 0 ? 'var(--ok)' : 'var(--er)'}">${gs(Math.abs(saldo))}</b></div></div>
+    <div class="card" style="margin:0;background:var(--acl);border-color:transparent"><h3>Cómo va el cobro</h3><div class="row"><span class="sp">Comisión de cobradas (${s.paidN})</span><b style="color:var(--ok)">${gs(s.cp)}</b></div>
+    <div class="row"><span class="sp">Comisión de pendientes (${s.n - s.paidN})</span><b style="color:var(--wa)">${gs(s.pot - s.cp)}</b></div>
+    <div class="row" style="border-top:1px solid var(--bd);margin-top:6px;padding-top:6px"><b class="sp">Cobrado</b><b>${s.pot ? Math.round(s.cp / s.pot * 100) : 0}%</b></div></div></div>`;
+  return kp + tFac + tPend + tProd + tRend + tBal;
+}
+
+function cmChart(series) {
+  const W0 = 720, H = 252, Lm = 64, Rm = 14, T = 30, B = 30;
+  const max = Math.max(1, ...series.map(s => s.fact));
+  const step = [1e6, 2e6, 2.5e6, 5e6, 1e7, 2e7].find(x => max / x <= 5) || 2.5e7; const top = Math.ceil(max / step) * step;
+  const y = v => T + (H - T - B) * (1 - v / top); const gw = (W0 - Lm - Rm) / series.length, bw = Math.min(62, gw * .5);
+  let g = '';
+  for (let v = 0; v <= top; v += step) g += `<line x1="${Lm}" x2="${W0 - Rm}" y1="${y(v)}" y2="${y(v)}" stroke="var(--bd)"/><text x="${Lm - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--mu)">${(v / 1e6).toLocaleString('es-PY', { maximumFractionDigits: 1 })} M</text>`;
+  series.forEach((s, i) => {
+    const cx = Lm + gw * i + gw / 2, x = cx - bw / 2, pc = s.fact ? s.com / s.fact * 100 : 0;
+    g += `<rect x="${x}" y="${y(s.fact)}" width="${bw}" height="${y(0) - y(s.fact)}" fill="var(--vi)" opacity=".35" rx="3"><title>${s.label} · facturado sin IVA ${gs(s.fact)}</title></rect>`;
+    g += `<rect x="${x}" y="${y(s.com)}" width="${bw}" height="${y(0) - y(s.com)}" fill="var(--ok)" rx="3"><title>${s.label} · comisión ${gs(s.com)}</title></rect>`;
+    g += `<text x="${cx}" y="${y(s.fact) - 8}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ok)">${cmPct(pc)}%</text>`;
+    g += `<text x="${cx}" y="${H - 10}" text-anchor="middle" font-size="12" fill="var(--mu)">${s.label}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W0} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Facturado sin IVA y comisión por mes">${g}</svg>`;
+}
+
+function cmAnual(md) {
+  const per = md.M.map(m => ({ m, s: cmCalc(md, m.key) }));
+  const A = { tot: 0, sub: 0, n: 0, paidN: 0, cp: 0, pot: 0, c7: 0, c9: 0, c10: 0, rendir: 0, rN: 0, prod: {} };
+  per.forEach(({ s }) => { ['tot', 'sub', 'n', 'paidN', 'cp', 'pot', 'c7', 'c9', 'c10', 'rendir'].forEach(k => A[k] += s[k]); A.rN += s.rendirN; Object.entries(s.prod).forEach(([g, q]) => A.prod[g] = (A.prod[g] || 0) + q); });
+  const saldo = A.pot - A.rendir; const range = `${md.M[0].short}–${md.M[md.M.length - 1].short} ${md.M[md.M.length - 1].key.slice(0, 4)}`;
+  const prom = A.sub ? cmPct(A.pot / A.sub * 100) : '0';
+  const kp = cmKpis([['Facturado ' + range, gs(A.tot), A.n + ' facturas válidas'],
+    ['Comisión total', gs(A.pot), `${prom}% promedio${A.c7 ? ' · 7%: ' + gs(A.c7) : ''}${A.c9 ? ' · 9%: ' + gs(A.c9) : ''}${A.c10 ? ' · 10%: ' + gs(A.c10) : ''}`, 'o'],
+    ['A rendir acumulado', gs(A.rendir), A.rN + ' transferencias', 'e'],
+    [saldo >= 0 ? 'Saldo a favor de ' + esc(md.U) : esc(md.U) + ' debe rendir', gs(Math.abs(saldo)), 'comisión total − a rendir', saldo >= 0 ? 'o' : 'e']]);
+  const ch = `<div class="card"><div class="row mu" style="font-size:12px;margin-bottom:6px"><span>🟪 Facturado sin IVA (base)</span><span>🟩 Comisión (cobradas y pendientes)</span><span>% = comisión promedio · general ${prom}%</span></div>${cmChart(per.map(p => ({ label: p.m.short, fact: p.s.sub, com: p.s.pot })))}</div>`;
+  const tMes = fold('cm_mm', 'Mes a mes', `<div class="tw"><table><tr><th>Mes</th><th class="n">Facturado</th><th class="n">Cobradas</th><th class="n">Comisión</th><th class="n">De ella cobrada</th><th class="n">A rendir</th><th class="n">Saldo</th></tr>
+    ${per.map(({ m, s }) => { const sd = s.pot - s.rendir; return `<tr><td>${m.label}</td><td class="n">${gs(s.tot)}</td><td class="n">${s.paidN}/${s.n}</td><td class="n" style="color:var(--ok)">${gs(s.pot)}</td><td class="n mu">${gs(s.cp)}</td><td class="n" style="color:var(--er)">${gs(s.rendir)}</td><td class="n" style="color:${sd >= 0 ? 'var(--ok)' : 'var(--er)'}">${sd < 0 ? '−' : ''}${gs(Math.abs(sd))}</td></tr>`; }).join('')}
+    <tr><td><b>Total</b></td><td class="n"><b>${gs(A.tot)}</b></td><td class="n"><b>${A.paidN}/${A.n}</b></td><td class="n"><b>${gs(A.pot)}</b></td><td class="n"><b>${gs(A.cp)}</b></td><td class="n"><b>${gs(A.rendir)}</b></td><td class="n"><b style="color:${saldo >= 0 ? 'var(--ok)' : 'var(--er)'}">${saldo < 0 ? '−' : ''}${gs(Math.abs(saldo))}</b></td></tr></table></div>`);
+  const bal = `<div class="g2" style="margin-bottom:12px"><div class="card" style="margin:0"><h3>Saldo acumulado</h3><div class="row"><span class="sp">Comisión total (${A.n} facturas)</span><b style="color:var(--ok)">${gs(A.pot)}</b></div>
+    <div class="row"><span class="sp">− A rendir</span><b style="color:var(--er)">${gs(A.rendir)}</b></div><div class="row" style="border-top:1px solid var(--bd);margin-top:6px;padding-top:6px"><b class="sp">${saldo >= 0 ? 'Saldo a favor de ' + esc(md.U) : esc(md.U) + ' debe rendir'}</b><b style="color:${saldo >= 0 ? 'var(--ok)' : 'var(--er)'}">${gs(Math.abs(saldo))}</b></div></div>
+    <div class="card" style="margin:0;background:var(--acl);border-color:transparent"><h3>Cómo va el cobro</h3><div class="row"><span class="sp">Comisión de cobradas (${A.paidN})</span><b style="color:var(--ok)">${gs(A.cp)}</b></div>
+    <div class="row"><span class="sp">Comisión de pendientes (${A.n - A.paidN})</span><b style="color:var(--wa)">${gs(A.pot - A.cp)}</b></div><div class="row" style="border-top:1px solid var(--bd);margin-top:6px;padding-top:6px"><b class="sp">Cobrado</b><b>${A.pot ? Math.round(A.cp / A.pot * 100) : 0}%</b></div></div></div>`;
+  // cartera
+  let cob = 0, pc = 0, pcr = 0, nC = 0, nPc = 0, nPcr = 0; const venc = [];
+  md.inv.filter(i => !i.off).forEach(i => {
+    if (i.st === 'paid') { cob += i.total; nC++; return; }
+    const sal = i.residual || i.total; if (i.credito) { pcr += sal; nPcr++; } else { pc += sal; nPc++; }
+    if (i.due && i.due < hoy()) venc.push({ ...i, sal, dias: dias(i.due) });
+  });
+  venc.sort((a, b) => b.dias - a.dias); const cart = cob + pc + pcr;
+  const tCart = `<div class="g2" style="margin-bottom:12px"><div class="card" style="margin:0"><h3>Capacidad de cobranza</h3><div class="row"><span class="sp">Cobrado</span><b style="color:var(--ok)">${cart ? Math.round(cob / cart * 100) : 0}%</b></div>
+    <div style="display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--bd);margin:8px 0"><span style="width:${cart ? cob / cart * 100 : 0}%;background:var(--ok)"></span><span style="width:${cart ? pc / cart * 100 : 0}%;background:var(--er)"></span><span style="width:${cart ? pcr / cart * 100 : 0}%;background:var(--wa)"></span></div>
+    <div class="row"><span class="sp" style="color:var(--ok)">Cobradas (${nC})</span>${gs(cob)}</div><div class="row"><span class="sp" style="color:var(--er)">Pendiente contado (${nPc})</span>${gs(pc)}</div>
+    <div class="row"><span class="sp" style="color:var(--wa)">Pendiente crédito (${nPcr})</span>${gs(pcr)}</div><div class="row" style="border-top:1px solid var(--bd);margin-top:6px;padding-top:6px"><b class="sp">Cartera total</b><b>${gs(cart)}</b></div></div>
+    <div class="card" style="margin:0"><h3>Productos acumulados</h3>${Object.entries(CM_PN).filter(([g]) => A.prod[g] > 0).map(([g, n]) => `<div class="row"><span class="sp">${n}</span><b>${fmt(Math.round(A.prod[g]))} ${g === 'servicio' ? 'serv.' : 'u.'}</b></div>`).join('') || '<p class="mu">Sin datos</p>'}</div></div>`;
+  const todas = cmPend(md.inv);
+  const tPend = todas.length ? (() => {
+    const comT = todas.reduce((a, p) => a + p.com, 0), salT = todas.reduce((a, p) => a + (p.residual || p.total), 0);
+    const pm = md.M.map(m => { const ps = todas.filter(p => p.ym === m.key); return { l: m.label, n: ps.length, sal: ps.reduce((a, x) => a + (x.residual || x.total), 0), com: ps.reduce((a, x) => a + x.com, 0) }; }).filter(x => x.n);
+    return fold('cm_pend', `Pendientes de cobro que ya comisionan (${todas.length})`, `<p style="font-size:13px;margin-bottom:8px">Desde ${md.M[0].label.split(' ')[0].toLowerCase()} hay <b>${gs(comT)}</b> de comisión ya contada en el saldo que corresponde a facturas sin cobrar, por <b>${gs(salT)}</b> de saldo pendiente.</p>
+      <div class="tw" style="margin-bottom:10px"><table><tr><th>Mes</th><th class="n">Facturas</th><th class="n">Saldo</th><th class="n">Comisión</th></tr>${pm.map(x => `<tr><td>${x.l}</td><td class="n">${x.n}</td><td class="n">${gs(x.sal)}</td><td class="n" style="color:var(--wa)">${gs(x.com)}</td></tr>`).join('')}
+      <tr><td><b>TOTAL</b></td><td class="n"><b>${todas.length}</b></td><td class="n"><b>${gs(salT)}</b></td><td class="n"><b>${gs(comT)}</b></td></tr></table></div>
+      <div class="tw"><table><tr><th>Mes</th><th>N° fiscal</th><th>Cliente</th><th>Cond.</th><th>Vence</th><th>Atraso</th><th class="n">Saldo</th><th class="n">Comisión</th></tr>${todas.map(p => cmFilaPend(p, true)).join('')}</table></div>`);
+  })() : '';
+  const tVen = fold('cm_ven', `Vencidas sin cobrar (${venc.length})`, venc.length ? `<div class="tw"><table><tr><th>N° fiscal</th><th>Cliente</th><th class="n">Saldo</th><th class="n">Atraso</th></tr>${venc.map(v => `<tr><td><a href="${cmOdoo(v.id)}" target="odoo_window" rel="noopener"><b>${esc(v.fiscal)}</b></a><br><span class="mu">${esc(v.origin)}</span></td><td>${esc(v.cli)}</td><td class="n">${gs(v.sal)}</td><td class="n">${cmPill(v.dias > 30 ? 'e' : 'w', v.dias + ' d')}</td></tr>`).join('')}</table></div>` : '<p class="mu">Sin facturas vencidas.</p>');
+  return kp + ch + tMes + bal + tCart + tPend + tVen;
+}
+
+V.comisiones = () => {
+  const md = cmModel();
+  if (!md) return `<div class="card"><p class="mu">No tenés comisiones cargadas. Solo lo ve la persona etiquetada y el administrador.</p></div>`;
+  if (!rows('COM_FACTURAS').length) return `<div class="card"><p class="mu">Las facturas de ${esc(md.nombre)} llegan con la próxima sincronización de Odoo (cada 30 minutos).</p></div>`;
+  const act = S.sub.comM && (S.sub.comM === 'anual' || md.M.find(m => m.key === S.sub.comM)) ? S.sub.comM : md.M[md.M.length - 1].key;
+  const V0 = cmVend();
+  const sel = S.yo.admin && V0.length > 1 ? `<select id="cm_u" style="margin-bottom:10px">${V0.map(v => `<option ${f(v, 'Usuario') === md.U ? 'selected' : ''}>${esc(f(v, 'Usuario'))}</option>`).join('')}</select>` : '';
+  const head = `<div class="card"><div class="row"><b class="sp">💰 Comisiones · ${esc(md.nombre)}</b><button class="btn s sm" id="cm_pdf">📄 PDF</button></div>
+    <p class="mu">Una sola tasa por factura sobre el total sin IVA · hasta oct-2026: 7% a distribuidores y 9% al resto · nov-2026: 9% · dic-2026: 10% (aguinaldo) · desde ene-2027: 9% unificado. Facturas de Odoo, "a rendir" del banco. Actualizado ${esc(String(S.data.sync || S.data.ts || '').replace('T', ' ').slice(0, 16))}.</p></div>`;
+  const tabs = `<div class="tabs">${md.M.map((m, i) => `<button data-cm="${m.key}" class="${act === m.key ? 'on' : ''}">${m.label}${i === md.M.length - 1 ? ' · en curso' : ''}</button>`).join('')}<button data-cm="anual" class="${act === 'anual' ? 'on' : ''}">Acumulado</button></div>`;
+  return sel + head + tabs + (act === 'anual' ? cmAnual(md) : cmMes(md, md.M.find(m => m.key === act)));
+};
+W.comisiones = () => {
+  const md = cmModel(); if (!md) return;
+  const tb = document.querySelector('[data-cm].on'); if (tb) tb.scrollIntoView({ inline: 'center', block: 'nearest' });
+  document.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { S.sub.comM = b.dataset.cm; render(); });
+  const u = $('#cm_u'); if (u) u.onchange = () => { S.sub.comU = u.value; S.sub.comM = ''; render(); };
+  const st = $('#cm_st'); if (st) st.onchange = () => { CM_ST = st.checked; ls.set('uvt_com_st', CM_ST); render(); };
+  const run = async (b, a, body, msg) => { b.disabled = true; try { await api(a, body); toast(msg); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; } };
+  document.querySelectorAll('[data-cexc]').forEach(b => b.onclick = () => run(b, 'comExcluir', { id: b.dataset.cexc }, 'Listo'));
+  document.querySelectorAll('[data-cdel]').forEach(b => b.onclick = () => { if (confirm('¿Borrar esta carga manual?')) run(b, 'comBorrar', { id: b.dataset.cdel }, 'Borrada'); });
+  document.querySelectorAll('[data-cman]').forEach(b => b.onclick = () => run(b, 'anular', { id: b.dataset.cman, fiscal: b.dataset.fis, cliente: b.dataset.cli, motivo: 'Comisiones' }, 'Listo'));
+  const add = $('#cm_add'); if (add) add.onclick = () => {
+    const mo = md.M.find(m => m.key === (S.sub.comM || md.M[md.M.length - 1].key)) || md.M[md.M.length - 1]; const t = hoy();
+    modal(`<h3>Agregar transferencia a rendir · ${esc(md.U)}</h3><label>Fecha</label><input type="date" id="cr_f" value="${t.startsWith(mo.key) ? t : mo.s}">
+      <label>Nro. de operación (opcional)</label><input id="cr_o" inputmode="numeric" placeholder="Ej: 413560007910436"><label>Monto (Gs)</label><input id="cr_m" type="number" inputmode="numeric" step="1000" placeholder="200000">
+      <label>Concepto</label><input id="cr_c" value="a rendir"><br><button class="btn" id="cr_b" style="width:100%">Guardar</button>`, () => {
+      $('#cr_b').onclick = async () => {
+        $('#cr_b').disabled = true;
+        try { await api('comRendir', { usuario: md.U, fecha: $('#cr_f').value, op: $('#cr_o').value.trim(), monto: $('#cr_m').value, concepto: $('#cr_c').value.trim() }); closeModal(); toast('Guardada'); S.sub.comM = $('#cr_f').value.slice(0, 7); await refresh(true); }
+        catch (e) { toast(e.message); $('#cr_b').disabled = false; }
+      };
+    });
+  };
+  const pdf = $('#cm_pdf'); if (pdf) pdf.onclick = () => cmHacerPDF(pdf, md, S.sub.comM && (S.sub.comM === 'anual' || md.M.find(m => m.key === S.sub.comM)) ? S.sub.comM : md.M[md.M.length - 1].key);
+};
+
+// ───────── PDF de la hoja (generador propio, sin librerías) ─────────
+const CM_PDF = (() => {
+  const Wd = {};
+  for (const c of '0123456789') Wd[c] = 556; for (const c of '.,:; ') Wd[c] = 278;
+  Object.assign(Wd, { '%': 889, '-': 333, '/': 278, '(': 333, ')': 333, '·': 333, '°': 400, '#': 556, '+': 584, '$': 556, '“': 333, '”': 333, '’': 222, '—': 1000, '–': 556 });
+  Object.assign(Wd, { A: 667, B: 667, C: 722, D: 722, E: 667, F: 611, G: 778, H: 722, I: 278, J: 500, K: 667, L: 556, M: 833, N: 722, O: 778, P: 667, Q: 778, R: 722, S: 667, T: 611, U: 722, V: 667, W: 944, X: 667, Y: 667, Z: 611 });
+  Object.assign(Wd, { a: 556, b: 556, c: 500, d: 556, e: 556, f: 278, g: 556, h: 556, i: 222, j: 222, k: 500, l: 222, m: 833, n: 556, o: 556, p: 556, q: 556, r: 333, s: 500, t: 278, u: 556, v: 500, w: 722, x: 500, y: 500, z: 500 });
+  const BASE = { 'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u', 'ñ': 'n', 'ü': 'u', 'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U', 'Ñ': 'N', 'Ü': 'U' };
+  const CP = { '−': 0x2D, '“': 0x93, '”': 0x94, '‘': 0x91, '’': 0x92, '–': 0x96, '—': 0x97, '•': 0x95, '…': 0x85, '€': 0x80 };
+  const tw = (s, size, bold) => { let w = 0; for (const ch of String(s)) w += (Wd[BASE[ch] || ch] || 556); return w * size / 1000 * (bold ? 1.06 : 1); };
+  const enc = s => { let o = ''; for (const ch of String(s)) { let c = ch.codePointAt(0); if (c > 0xFF) c = CP[ch] || 0x3F; const b = String.fromCharCode(c); o += (b === '(' || b === ')' || b === '\\') ? '\\' + b : b; } return o; };
+  function doc() {
+    const PW = 595.28, PH = 841.89, M = 34; const pages = []; let ops = null, y = 0;
+    const d = { PW, PH, M, get y() { return y; }, set y(v) { y = v; } };
+    d.newPage = () => { ops = []; pages.push(ops); y = PH - M; };
+    d.rgb = (r, g, b) => ops.push(`${r} ${g} ${b} rg`); d.stroke = (r, g, b) => ops.push(`${r} ${g} ${b} RG`);
+    d.rect = (x, yy, w, h) => ops.push(`${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
+    d.hline = (x, yy, w, lw) => ops.push(`${(lw || .6).toFixed(2)} w ${x.toFixed(2)} ${yy.toFixed(2)} m ${(x + w).toFixed(2)} ${yy.toFixed(2)} l S`);
+    d.text = (x, yy, s, o) => { o = o || {}; const size = o.size || 8.5, fo = o.bold ? '/F2' : '/F1'; let xx = x; if (o.align === 'right') xx = x - tw(s, size, o.bold); else if (o.align === 'center') xx = x - tw(s, size, o.bold) / 2; const c = o.color || [0.09, 0.13, 0.11]; ops.push(`${c[0]} ${c[1]} ${c[2]} rg BT ${fo} ${size} Tf 1 0 0 1 ${xx.toFixed(2)} ${yy.toFixed(2)} Tm (${enc(s)}) Tj ET`); };
+    d.fit = (s, width, size, bold) => { s = String(s); if (tw(s, size, bold) <= width) return s; let r = s; while (r.length > 1 && tw(r + '…', size, bold) > width) r = r.slice(0, -1); return r.trim() + '…'; };
+    d.build = () => {
+      const objs = []; objs[1] = '<</Type/Catalog/Pages 2 0 R>>';
+      objs[3] = '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>'; objs[4] = '<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>';
+      const kids = [];
+      pages.forEach((p, i) => { const pn = 5 + i * 2, cn = 6 + i * 2; kids.push(`${pn} 0 R`); objs[pn] = `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${PW.toFixed(2)} ${PH.toFixed(2)}]/Resources<</Font<</F1 3 0 R/F2 4 0 R>>>>/Contents ${cn} 0 R>>`; const st = p.join('\n'); objs[cn] = `<</Length ${st.length}>>\nstream\n${st}\nendstream`; });
+      objs[2] = `<</Type/Pages/Kids[${kids.join(' ')}]/Count ${pages.length}>>`;
+      let out = '%PDF-1.4\n'; const off = [];
+      for (let i = 1; i < objs.length; i++) { if (!objs[i]) continue; off[i] = out.length; out += `${i} 0 obj\n${objs[i]}\nendobj\n`; }
+      const xref = out.length, n = objs.length; out += `xref\n0 ${n}\n0000000000 65535 f \n`;
+      for (let i = 1; i < n; i++) out += String(off[i] || 0).padStart(10, '0') + ' 00000 n \n';
+      out += `trailer\n<</Size ${n}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+      const u = new Uint8Array(out.length); for (let i = 0; i < out.length; i++) u[i] = out.charCodeAt(i) & 0xFF;
+      return new Blob([u], { type: 'application/pdf' });
+    };
+    d.pageCount = () => pages.length;
+    d.stampFooters = izq => { const n = pages.length; pages.forEach((p, i) => { const yy = M - 16, col = '0.37 0.42 0.40 rg'; p.push(`0.90 0.92 0.91 RG 0.4 w ${M} ${(yy + 10).toFixed(2)} m ${(PW - M).toFixed(2)} ${(yy + 10).toFixed(2)} l S`); p.push(`${col} BT /F1 6.8 Tf 1 0 0 1 ${M} ${yy.toFixed(2)} Tm (${enc(izq)}) Tj ET`); const der = `Página ${i + 1} de ${n}`; p.push(`${col} BT /F1 6.8 Tf 1 0 0 1 ${(PW - M - tw(der, 6.8)).toFixed(2)} ${yy.toFixed(2)} Tm (${enc(der)}) Tj ET`); }); };
+    return d;
+  }
+  return { doc };
+})();
+const CM_INK = [0.09, 0.13, 0.11], CM_MUT = [0.37, 0.42, 0.40], CM_GOOD = [0.12, 0.48, 0.27], CM_CRIT = [0.72, 0.21, 0.21], CM_WARN = [0.66, 0.40, 0.06];
+const cmNf = n => Math.round(num(n)).toLocaleString('es-PY');
+function cmPdfHeader(d, md, titulo) {
+  d.rgb(0.95, 0.96, 0.96); d.rect(d.M, d.y - 40, d.PW - 2 * d.M, 46);
+  d.text(d.M + 10, d.y - 14, 'Comisiones · ' + md.nombre, { size: 14, bold: true });
+  d.text(d.M + 10, d.y - 27, titulo, { size: 9.5, bold: true, color: [0.36, 0.25, 0.82] });
+  d.text(d.PW - d.M - 10, d.y - 14, 'App UVTRAP TEAM', { size: 7.6, color: CM_MUT, align: 'right' });
+  d.text(d.PW - d.M - 10, d.y - 27, 'Odoo al ' + fD(String(S.data.sync || S.data.ts || '').slice(0, 10)), { size: 7.6, color: CM_MUT, align: 'right' });
+  d.y -= 56;
+}
+function cmPdfKpis(d, items) {
+  const w = (d.PW - 2 * d.M - 3 * 8) / 4;
+  items.forEach((it, i) => { const x = d.M + i * (w + 8); d.rgb(0.97, 0.975, 0.973); d.rect(x, d.y - 34, w, 40); d.text(x + 8, d.y - 10, it[0].toUpperCase(), { size: 6.6, color: CM_MUT, bold: true }); d.text(x + 8, d.y - 23, it[1], { size: 12, bold: true, color: it[3] || CM_INK }); if (it[2]) d.text(x + 8, d.y - 32, d.fit(it[2], w - 16, 6.6), { size: 6.6, color: CM_MUT }); });
+  d.y -= 50;
+}
+function cmPdfTable(d, cols, rws) {
+  const head = () => { d.rgb(0.93, 0.94, 0.94); d.rect(d.M, d.y - 11, d.PW - 2 * d.M, 14); let x = d.M + 4; cols.forEach(c => { d.text(c.align === 'right' ? x + c.w - 4 : x, d.y - 7.5, c.t.toUpperCase(), { size: 6.4, bold: true, color: CM_MUT, align: c.align === 'right' ? 'right' : 'left' }); x += c.w; }); d.y -= 17; };
+  head();
+  rws.forEach(r => {
+    if (d.y < d.M + 40) { d.newPage(); d.y -= 6; head(); }
+    if (r.fill) { d.rgb(r.fill[0], r.fill[1], r.fill[2]); d.rect(d.M, d.y - 3.5, d.PW - 2 * d.M, 12.5); }
+    let x = d.M + 4;
+    cols.forEach((c, i) => { const v = r.c[i] == null ? '' : String(r.c[i]); const col = r.color || CM_INK; const sz = 7.6; if (c.align === 'right') d.text(x + c.w - 4, d.y, d.fit(v, c.w - 8, sz, r.bold), { size: sz, align: 'right', color: col, bold: r.bold }); else d.text(x, d.y, d.fit(v, c.w - 6, sz, r.bold), { size: sz, color: col, bold: r.bold }); x += c.w; });
+    d.stroke(0.90, 0.92, 0.91); d.hline(d.M, d.y - 4.5, d.PW - 2 * d.M, 0.4); d.y -= 13;
+  });
+  d.y -= 6;
+}
+const cmFill = (cols, tot) => { cols[cols.length - 1].w = tot - cols.slice(0, -1).reduce((a, c) => a + c.w, 0); return cols; };
+function cmPdfMes(md, key) {
+  const mo = md.M.find(m => m.key === key); const invs = md.inv.filter(i => i.ym === key); const s = cmCalc(md, key); const saldo = s.pot - s.rendir;
+  const d = CM_PDF.doc(); d.newPage(); cmPdfHeader(d, md, mo.label);
+  cmPdfKpis(d, [['Facturado', 'Gs. ' + cmNf(s.tot), s.n + ' facturas' + (s.anulN ? ' · ' + s.anulN + ' anulada' + (s.anulN > 1 ? 's' : '') : '')], ['Comisión del mes', 'Gs. ' + cmNf(s.pot), 'Gs. ' + cmNf(s.cp) + ' ya cobradas', CM_GOOD],
+    ['A rendir', 'Gs. ' + cmNf(s.rendir), s.rendirN + ' transferencias', CM_CRIT], [saldo >= 0 ? 'Saldo a favor de ' + md.U : md.U + ' debe rendir', 'Gs. ' + cmNf(Math.abs(saldo)), 'comisión menos a rendir', saldo >= 0 ? CM_GOOD : CM_CRIT]]);
+  d.text(d.M, d.y, 'FACTURAS DEL MES · ' + cmRegla(key), { size: 8.5, bold: true }); d.y -= 14;
+  const cols = cmFill([{ t: 'N° fiscal', w: 76 }, { t: 'Presup.', w: 42 }, { t: 'Fecha', w: 50 }, { t: 'Cliente', w: 106 }, { t: 'Total', w: 58, align: 'right' }, { t: 'Tasa', w: 40, align: 'right' }, { t: 'Comisión', w: 56, align: 'right' }, { t: 'Estado', w: 46 }, { t: 'Saldo pend.', w: 0, align: 'right' }], d.PW - 2 * d.M);
+  const rw = invs.map(i => ({ c: [i.fiscal, i.origin, fD(i.fe), i.cli, cmNf(i.total), i.off ? '—' : i.tasa + '%', i.off ? '—' : cmNf(i.com), i.off ? 'Anulada' : (i.st === 'paid' ? 'Cobrada' : 'Pendiente'), i.st === 'paid' ? '—' : cmNf(i.residual)],
+    color: i.off ? [0.62, 0.66, 0.65] : CM_INK, fill: i.off ? null : (i.st !== 'paid' ? [0.996, 0.957, 0.886] : null) }));
+  rw.push({ c: ['TOTAL', '', '', mo.label, cmNf(s.tot), '', cmNf(s.pot), '', ''], bold: true, fill: [0.93, 0.94, 0.94] });
+  cmPdfTable(d, cols, rw);
+  if (d.y < d.M + 120) d.newPage();
+  d.text(d.M, d.y, 'TRANSFERENCIAS A RENDIR DEL MES', { size: 8.5, bold: true }); d.y -= 14;
+  const c2 = cmFill([{ t: 'Fecha', w: 60 }, { t: 'Hora', w: 38 }, { t: 'Nro. operación', w: 130 }, { t: 'Concepto', w: 230 }, { t: 'Monto', w: 0, align: 'right' }], d.PW - 2 * d.M);
+  const r2 = s.rendirL.map(r => ({ c: [fD(r.fe), r.hora || '—', r.op || '—', r.con + (r.counted ? '' : ' (no se cuenta)'), cmNf(r.monto)], color: r.counted ? CM_INK : [0.62, 0.66, 0.65] }));
+  if (!r2.length) r2.push({ c: ['—', '', 'Sin transferencias en el mes', '', ''], color: CM_MUT });
+  r2.push({ c: ['TOTAL', '', '', s.rendirN + ' transferencias contadas', cmNf(s.rendir)], bold: true, fill: [0.93, 0.94, 0.94] });
+  cmPdfTable(d, c2, r2);
+  if (d.y < d.M + 60) d.newPage();
+  d.rgb(0.97, 0.975, 0.973); d.rect(d.M, d.y - 30, d.PW - 2 * d.M, 36);
+  d.text(d.M + 10, d.y - 10, 'SALDO DE ' + mo.label.toUpperCase(), { size: 7, bold: true, color: CM_MUT });
+  d.text(d.M + 10, d.y - 24, 'Comisión del mes Gs. ' + cmNf(s.pot) + '   menos   a rendir Gs. ' + cmNf(s.rendir), { size: 9 });
+  d.text(d.PW - d.M - 10, d.y - 24, (saldo >= 0 ? 'A favor de ' + md.U + ': Gs. ' : md.U + ' debe rendir: Gs. ') + cmNf(Math.abs(saldo)), { size: 11, bold: true, align: 'right', color: saldo >= 0 ? CM_GOOD : CM_CRIT });
+  return d;
+}
+function cmPdfAnual(md) {
+  const d = CM_PDF.doc(); d.newPage();
+  const T = { tot: 0, c7: 0, c9: 0, c10: 0, pot: 0, cp: 0, rendir: 0, n: 0, paidN: 0 };
+  const per = md.M.map(m => { const s = cmCalc(md, m.key); Object.keys(T).forEach(k => T[k] += s[k]); return { m, s }; });
+  const saldo = T.pot - T.rendir;
+  cmPdfHeader(d, md, 'Acumulado ' + md.M[0].label.split(' ')[0] + ' – ' + md.M[md.M.length - 1].label);
+  cmPdfKpis(d, [['Facturado', 'Gs. ' + cmNf(T.tot), T.n + ' facturas válidas'], ['Comisión total', 'Gs. ' + cmNf(T.pot), '7%: ' + cmNf(T.c7) + ' · 9%: ' + cmNf(T.c9) + ' · 10%: ' + cmNf(T.c10), CM_GOOD],
+    ['A rendir acumulado', 'Gs. ' + cmNf(T.rendir), 'transferencias del banco', CM_CRIT], [saldo >= 0 ? 'Saldo a favor de ' + md.U : md.U + ' debe rendir', 'Gs. ' + cmNf(Math.abs(saldo)), 'comisión total menos a rendir', saldo >= 0 ? CM_GOOD : CM_CRIT]]);
+  d.text(d.M, d.y, 'MES A MES', { size: 8.5, bold: true }); d.y -= 14;
+  const cols = cmFill([{ t: 'Mes', w: 74 }, { t: 'Fact.', w: 34, align: 'right' }, { t: 'Cobradas', w: 44, align: 'right' }, { t: 'Facturado', w: 66, align: 'right' }, { t: 'Com. 7%', w: 52, align: 'right' }, { t: 'Com. 9%', w: 52, align: 'right' }, { t: 'Com. 10%', w: 52, align: 'right' }, { t: 'Com. total', w: 60, align: 'right' }, { t: 'A rendir', w: 60, align: 'right' }, { t: 'Saldo', w: 0, align: 'right' }], d.PW - 2 * d.M);
+  const rw = per.map(({ m, s }) => { const sa = s.pot - s.rendir; return { c: [m.label, s.n, s.paidN + '/' + s.n, cmNf(s.tot), cmNf(s.c7), cmNf(s.c9), cmNf(s.c10), cmNf(s.pot), cmNf(s.rendir), (sa >= 0 ? '+' : '-') + cmNf(Math.abs(sa))] }; });
+  rw.push({ c: ['TOTAL', T.n, T.paidN + '/' + T.n, cmNf(T.tot), cmNf(T.c7), cmNf(T.c9), cmNf(T.c10), cmNf(T.pot), cmNf(T.rendir), (saldo >= 0 ? '+' : '-') + cmNf(Math.abs(saldo))], bold: true, fill: [0.93, 0.94, 0.94] });
+  cmPdfTable(d, cols, rw);
+  const pend = md.inv.filter(i => !i.off && i.st !== 'paid');
+  if (pend.length) {
+    if (d.y < d.M + 120) d.newPage();
+    d.text(d.M, d.y, 'FACTURAS PENDIENTES DE COBRO CUYA COMISIÓN YA ESTÁ SUMADA', { size: 8.5, bold: true, color: CM_WARN }); d.y -= 14;
+    const c2 = cmFill([{ t: 'N° fiscal', w: 82 }, { t: 'Presup.', w: 50 }, { t: 'Mes', w: 78 }, { t: 'Cliente', w: 160 }, { t: 'Saldo pendiente', w: 80, align: 'right' }, { t: 'Comisión', w: 0, align: 'right' }], d.PW - 2 * d.M);
+    let sp = 0, sc = 0;
+    const r2 = pend.map(i => { sp += i.residual; sc += i.com; return { c: [i.fiscal, i.origin, CM_MES[+i.fe.slice(5, 7) - 1] + ' ' + i.fe.slice(0, 4), i.cli, cmNf(i.residual), cmNf(i.com)] }; });
+    r2.push({ c: ['TOTAL (' + pend.length + ' facturas)', '', '', '', cmNf(sp), cmNf(sc)], bold: true, fill: [0.996, 0.957, 0.886] });
+    cmPdfTable(d, c2, r2);
+  }
+  return d;
+}
+async function cmHacerPDF(btn, md, key) {
+  const o = btn.textContent; btn.disabled = true; btn.textContent = 'Armando…';
+  try {
+    await new Promise(r => setTimeout(r, 30));
+    const d = key === 'anual' ? cmPdfAnual(md) : cmPdfMes(md, key);
+    d.stampFooters('Comisiones · ' + md.nombre + ' · UVTrap / GastroNegocios · generado el ' + fD(hoy()));
+    const label = key === 'anual' ? 'Acumulado' : md.M.find(m => m.key === key).label;
+    const nombre = ('Comisiones ' + md.U + ' ' + label + ' al ' + fD(hoy()).replace(/\//g, '-')).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9-]+/g, '_') + '.pdf';
+    const blob = d.build(); const file = new File([blob], nombre, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && /Mobi|Android|iPhone/i.test(navigator.userAgent)) { try { await navigator.share({ files: [file], title: nombre }); } catch (e) { } }
+    else { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 8000); }
+    toast('PDF listo · ' + d.pageCount() + (d.pageCount() === 1 ? ' página' : ' páginas'));
+  } catch (e) { toast('No se pudo armar el PDF: ' + e.message); }
+  btn.disabled = false; btn.textContent = o;
+}
 V.import = () => rows('IMPORTACIONES').map(i => `<div class="card it"><div class="row"><b class="sp">${esc(f(i, 'Producto'))}</b><span class="tag ${/SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w'}">${esc(f(i, 'Estado'))}</span></div>
   <p class="mu">${esc(f(i, 'Proveedor'))} · ${esc(f(i, 'Origen'))}${f(i, 'Cantidad') ? ' · ' + fmt(f(i, 'Cantidad')) + ' u.' : ''}${f(i, 'Monto USD') ? ' · USD ' + fmt(f(i, 'Monto USD')) : ''}</p>
   <p class="mu">Forwarder: ${esc(f(i, 'Forwarder'))}${f(i, 'ETD') ? ' · ETD ' + fD(f(i, 'ETD')) : ''}${f(i, 'Llegada') ? ' · llegada ' + esc(f(i, 'Llegada')) : ''}</p>
