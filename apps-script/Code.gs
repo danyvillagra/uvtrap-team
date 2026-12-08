@@ -11,7 +11,8 @@ const TOKEN_DAYS = 30;
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
   'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES',
-  'GESTION','COMENTARIOS','FACTURAS_BORRADOR','ACTIVIDADES','CHATTER'];
+  'GESTION','COMENTARIOS','FACTURAS_BORRADOR','ACTIVIDADES','CHATTER','LOG_PEDIDOS','LOG_LINEAS','LOG_SALIDAS'];
+const LOG_SAL_H = ['ID factura', 'Factura', 'Cliente', 'Fecha', 'Hora', 'Tipo', 'Desde', 'Despachado por', 'Comentario'];
 const GESTION_H = ['Módulo', 'Referencia', 'Detalle', 'Cheque', 'No suma', 'Incobrable', 'Comentario', 'Actualizado por', 'Fecha'];
 const COMENT_H = ['Fecha', 'Usuario', 'Módulo', 'Referencia', 'Detalle', 'Comentario'];
 const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS', 'BANCO'];
@@ -295,6 +296,32 @@ const ACTIONS = {
   bancoConciliar: function (b, u) {
     if (!u.admin) throw new Error('Solo el administrador');
     return { conciliados: conciliar_() };
+  },
+
+  // ── Ventas y logística: salida de mercadería de un pedido (descuenta stock de la app) ──
+  salida: function (b, u) {
+    const fid = String(b.factura || ''); if (!fid) throw new Error('Falta la factura');
+    ensureTab_('LOG_SALIDAS', LOG_SAL_H);
+    const t = table_('LOG_SALIDAS'); if (t.r.some(r => String(r[0]) === fid)) throw new Error('Este pedido ya tiene la salida registrada');
+    const sin = !!b.sinSalida; const desde = b.desde || 'Depósito'; const fecha = hoy_(); const hora = Utilities.formatDate(new Date(), TZ, 'HH:mm');
+    const items = sin ? [] : (b.items || []).filter(it => num_(it.cant) > 0);
+    if (!sin && !items.length) throw new Error('No hay productos para dar salida');
+    if (items.length) append_('MOVIMIENTOS', items.map(it => row_('MOVIMIENTOS', {
+      'ID': uid_('MV'), 'Fecha': fecha, 'ID Odoo': it.id || '', 'Producto': it.producto, 'Tipo': 'Salida', 'Desde': desde,
+      'Cantidad': num_(it.cant), 'Referencia': 'FAC-' + fid, 'Usuario': u.u, 'Comentario': 'Venta ' + (b.numero || 'borrador') + ' · ' + (b.cliente || '')
+    })));
+    append_('LOG_SALIDAS', [[fid, b.numero || '', b.cliente || '', fecha, "'" + hora, sin ? 'Sin salida de mercadería' : 'Salida', sin ? '' : desde, u.u, b.com || '']]);
+    return { productos: items.length };
+  },
+  // Deshacer una salida (solo admin): borra el registro y devuelve el stock
+  salidaDeshacer: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const fid = String(b.factura || ''); const s = sh_('LOG_SALIDAS'); const t = table_('LOG_SALIDAS');
+    const i = t.r.findIndex(r => String(r[0]) === fid); if (i < 0) throw new Error('No hay salida registrada');
+    s.deleteRow(i + 2);
+    const m = sh_('MOVIMIENTOS'); const tm = table_('MOVIMIENTOS'); const ir = ci_(tm.h, 'Referencia'), it = ci_(tm.h, 'Tipo');
+    for (let k = tm.r.length - 1; k >= 0; k--) if (tm.r[k][it] === 'Salida' && String(tm.r[k][ir]) === 'FAC-' + fid) m.deleteRow(k + 2);
+    return true;
   },
 
   // ── Chapas ANDIAMO ──
@@ -835,6 +862,9 @@ function syncCore_() {
       .sort((a, b) => String(a[0]).localeCompare(b[0]));
     logSync_('Odoo', 'PROVEEDORES', writeTab_('PROVEEDORES', rowsP), 'ok');
 
+    // ── Ventas y logística: facturas (borrador o validadas) desde la fecha de inicio, con su hora de ingreso ──
+    try { syncLogistica_(link); } catch (e) { logSync_('Odoo', 'LOG_PEDIDOS', 0, 'ERROR: ' + e.message); }
+
     props_().setProperty('ULTIMA_SYNC', ahora_());
     try { conciliar_(); } catch (e) { logSync_('Banco', 'CONCILIAR', 0, 'ERROR: ' + e.message); }
     try { if (!props_().getProperty('IMG_SYNC') || props_().getProperty('IMG_SYNC') < hoy) syncImagenes_(); } catch (e) { logSync_('Odoo', 'IMAGENES', 0, 'ERROR: ' + e.message); }
@@ -842,6 +872,35 @@ function syncCore_() {
   } catch (e) {
     logSync_('Odoo', '-', 0, 'ERROR: ' + e.message); throw e;
   }
+}
+
+// Ventas y logística: pedidos = facturas de cliente (borrador o validadas) creadas desde CONFIG logistica_desde
+function syncLogistica_(link) {
+  let desde = '2026-12-08';
+  try { const c = table_('CONFIG'); const r = c.r.find(x => x[0] === 'logistica_desde'); if (r && r[1]) desde = String(r[1]).slice(0, 10); } catch (e) { }
+  // create_date de Odoo está en UTC: se resta un día de margen y se filtra después en hora local
+  const d0 = Utilities.formatDate(new Date(new Date(desde + 'T12:00:00Z').getTime() - 864e5), 'UTC', 'yyyy-MM-dd');
+  const invs = sread_('account.invoice', [['type', '=', 'out_invoice'], ['state', 'in', ['draft', 'open', 'paid']], ['create_date', '>=', d0 + ' 00:00:00']],
+    ['id', 'number', 'numeracion', 'partner_id', 'user_id', 'create_date', 'state', 'amount_total', 'origin', 'refund_invoice_ids'], 'create_date asc');
+  const est = { draft: 'Borrador', open: 'Validada', paid: 'Pagada' };
+  const P = []; const ids = [];
+  invs.forEach(i => {
+    if (Array.isArray(i.refund_invoice_ids) && i.refund_invoice_ids.length) return;
+    const dt = new Date(String(i.create_date).replace(' ', 'T') + 'Z');
+    const f = Utilities.formatDate(dt, TZ, 'yyyy-MM-dd'); if (f < desde) return;
+    ids.push(i.id);
+    P.push([i.id, i.state === 'draft' ? '' : (fiscal_(i) || val_(i.number)), val_(i.origin), m2o_(i.partner_id), m2o_(i.user_id), f, "'" + Utilities.formatDate(dt, TZ, 'HH:mm'), est[i.state] || i.state, i.amount_total, link(i.id)]);
+  });
+  ensureTab_('LOG_PEDIDOS', ['ID factura', 'Factura', 'Origen', 'Cliente', 'Vendedor', 'Fecha ingreso', 'Hora ingreso', 'Estado Odoo', 'Total', 'Link Odoo']);
+  logSync_('Odoo', 'LOG_PEDIDOS', writeTab_('LOG_PEDIDOS', P), 'ok');
+  const L = [];
+  for (let k = 0; k < ids.length; k += 150) {
+    sread_('account.invoice.line', [['invoice_id', 'in', ids.slice(k, k + 150)]], ['invoice_id', 'product_id', 'name', 'quantity'], 'id asc')
+      .forEach(l => L.push([m2oId_(l.invoice_id), m2oId_(l.product_id), (m2o_(l.product_id) || val_(l.name)).replace(/^\[[^\]]*\]\s*/, ''), l.quantity]));
+  }
+  ensureTab_('LOG_LINEAS', ['ID factura', 'ID producto', 'Producto', 'Cantidad']);
+  logSync_('Odoo', 'LOG_LINEAS', writeTab_('LOG_LINEAS', L), 'ok');
+  ensureTab_('LOG_SALIDAS', LOG_SAL_H);
 }
 
 // Miniaturas de productos (Odoo image_small) en la pestaña IMAGENES — una vez por día

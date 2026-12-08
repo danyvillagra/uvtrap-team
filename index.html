@@ -317,9 +317,10 @@ V.inicio = () => {
   const venc = pendientes().filter(r => num(f(r, 'Días vencida')) > 0 && !gExcl('FAC', f(r, 'Factura')));
   const ent = rows('ENTREGAS').filter(e => !/entregad|hecho|done/i.test(String(f(e, 'Estado'))));
   const st = rows('ST_ORDENES').filter(o => f(o, 'Pagado') !== 'SI' && !/termin|hecho|cerrad/i.test(String(f(o, 'Estado') || '')));
+  let logPend = []; try { logPend = logistica().filter(p => !p.sal); } catch (e) { }
   const H = [
     ['h1', 'facturas', 'Facturas pendientes', '🧾', 'Facturas vencidas', venc.length ? gs(venc.reduce((s, r) => s + num(f(r, 'Saldo')), 0)) : '✓ al día', venc.length ? venc.length + ' factura' + (venc.length > 1 ? 's' : '') + ' con atraso' : 'Nada vencido', 'Vencidas'],
-    ['h2', 'ventas', 'Ventas y logística', '🚚', 'Ventas y logística', rows('PEDIDOS').length || ent.length ? String(ent.length) : '—', rows('PEDIDOS').length || ent.length ? 'entregas pendientes' : 'Pedidos y entregas'],
+    ['h2', 'ventas', 'Ventas y logística', '🚚', 'Pedidos por despachar', logPend.length ? String(logPend.length) : '✓', logPend.length ? (logPend.filter(p => p.falt.length).length ? logPend.filter(p => p.falt.length).length + ' con faltante de stock' : 'todos con stock') : 'Nada pendiente'],
     ['h3', 'inv', '', '📦', 'Inventario', falt.length ? String(falt.length) : '✓', falt.length ? 'productos bajo el mínimo' : 'Stock en orden'],
     ['h4', 'st', 'Servicio técnico', '🔧', 'Servicio técnico', rows('ST_ORDENES').length ? String(st.length) : '—', rows('ST_ORDENES').length ? 'órdenes abiertas' : 'Órdenes y técnicos']];
   const MODS = [['inv', '📦', 'Inventario'], ['taller', '🛠️', 'Taller'], ['chapas', ICH, 'Chapas'], ...MAS.filter(m => !m[3] || S.yo.admin).filter(m => m[0] !== 'cuenta')];
@@ -838,7 +839,99 @@ V.clientes = () => {
 W.clientes = () => { document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { S.sub.cli = b.dataset.c; render(); }); wireComs(); };
 V.proveedores = () => { const R = rows('PROVEEDORES'); if (!R.length) return tablaGen('PROVEEDORES', []); return R.map(r => `<div class="card it"><b>${esc(f(r, 'Empresa'))}</b><p class="mu">${esc(f(r, 'Contacto'))} · ${esc(f(r, 'Teléfono'))}</p><p class="mu">Última compra ${fD(f(r, 'Última compra'))} · ${gs(f(r, 'Monto'))}${f(r, 'Link') ? ` · <a href="${esc(f(r, 'Link'))}" target="_blank" rel="noopener">Factura</a>` : ''}</p><div class="row" style="margin-top:8px;gap:6px">${waBtn(f(r, 'Teléfono'))}${comBtn('PROV', f(r, 'Empresa'), f(r, 'Empresa'))}</div></div>`).join(''); };
 W.proveedores = wireComs;
-V.ventas = () => `<h3>Pedidos confirmados</h3>` + tablaGen('PEDIDOS', ['Pedido', 'Fecha', 'Cliente', 'Vendedor', 'Total', 'Estado entrega']) + `<h3>Entregas</h3>` + tablaGen('ENTREGAS', ['Salida', 'Cliente', 'Fecha programada', 'Fecha entregada', 'Estado']);
+// ─── Ventas y logística (Dany 08/12): pedidos = facturas (borrador o validadas) con su hora de ingreso ───
+// Regla de despachos: hasta 10:45 → 1er despacho 11:00; hasta 16:00 → 2do despacho 15:30 a 16:30; después de las 16:00 → día hábil siguiente, 11:00
+const DESP = { corte1: '10:45', corte2: '16:00', h1: '11:00', h2: '15:30 a 16:30', fin1: '11:00', fin2: '16:30' };
+const esHabil = d => { const w = new Date(d + 'T12:00:00').getDay(); return w !== 0 && w !== 6; };
+const sigHabil = d => { const x = new Date(d + 'T12:00:00'); do { x.setDate(x.getDate() + 1); } while (x.getDay() === 0 || x.getDay() === 6); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+function despacho(fecha, hora) {
+  const t = String(hora || '00:00').slice(0, 5);
+  if (!esHabil(fecha)) return { d: sigHabil(fecha), n: 1 };
+  if (t <= DESP.corte1) return { d: fecha, n: 1 };
+  if (t < DESP.corte2) return { d: fecha, n: 2 };
+  return { d: sigHabil(fecha), n: 1 };
+}
+const ahoraHM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+function despLbl(dp) {
+  const h = hoy(); const dia = dp.d === h ? 'Hoy' : dp.d === sigHabil(h) ? (new Date(h + 'T12:00:00').getDay() === 5 ? 'Lunes' : 'Mañana') : fD(dp.d);
+  return `${dia} · ${dp.n === 1 ? '1er despacho ' + DESP.h1 : '2do despacho ' + DESP.h2}`;
+}
+const atrasado = dp => dp.d < hoy() || (dp.d === hoy() && ahoraHM() > (dp.n === 1 ? DESP.fin1 : DESP.fin2));
+function logistica() {
+  const sal = {}; rows('LOG_SALIDAS').forEach(r => sal[String(f(r, 'ID factura'))] = r);
+  const L = {}; rows('LOG_LINEAS').forEach(l => (L[String(f(l, 'ID factura'))] = L[String(f(l, 'ID factura'))] || []).push(l));
+  const P = stock(); const disp = {}; Object.values(P).forEach(p => disp[p.k] = p.total);
+  const X = rows('LOG_PEDIDOS').map(r => {
+    const id = String(f(r, 'ID factura')); const fe = String(f(r, 'Fecha ingreso')).slice(0, 10); const ho = String(f(r, 'Hora ingreso')).slice(0, 5);
+    return { r, id, fe, ho, dp: despacho(fe, ho), sal: sal[id], lin: L[id] || [], items: [], falt: [] };
+  }).sort((a, b) => (a.fe + a.ho).localeCompare(b.fe + b.ho));
+  // el stock se reparte por orden de ingreso: el primero que entró es el primero que se atiende
+  X.forEach(p => p.lin.forEach(l => {
+    const q = num(f(l, 'Cantidad')); const k = keyOf(f(l, 'ID producto'), f(l, 'Producto')); const pr = P[k];
+    if (!pr || pr.usar === 'NO' || q <= 0) { p.items.push({ producto: f(l, 'Producto'), cant: q, ctrl: false }); return; }
+    p.items.push({ id: pr.id || f(l, 'ID producto'), producto: pr.nombre, cant: q, ctrl: true, k });
+    if (p.sal) return;
+    const av = disp[k] || 0; if (av < q) p.falt.push({ n: pr.nombre, f: q - Math.max(av, 0) }); disp[k] = av - q;
+  }));
+  return X;
+}
+function cardPedido(p) {
+  const r = p.r; const nro = f(r, 'Factura') || 'Borrador'; const est = f(r, 'Estado Odoo'); const cli = f(r, 'Cliente');
+  const st = p.sal ? '' : p.falt.length ? `<div class="sal" style="margin-top:6px"><span class="tag e">⚠️ FALTANTE</span> ${p.falt.map(x => `<b>${fmt(x.f)}</b> × ${esc(x.n)}`).join(' · ')}</div>`
+    : p.items.some(i => i.ctrl) ? `<div style="margin-top:6px"><span class="tag o">✅ STOCK OK</span></div>` : `<div style="margin-top:6px"><span class="tag">Sin productos con control de stock</span></div>`;
+  const it = p.items.map(i => `${fmt(i.cant)} × ${esc(i.producto)}${i.ctrl ? '' : ' <span class="mu">(sin control)</span>'}`).join('<br>');
+  const sal = p.sal ? `<p class="mu" style="margin-top:6px">🚚 ${esc(f(p.sal, 'Tipo'))}${f(p.sal, 'Desde') ? ' desde ' + esc(f(p.sal, 'Desde')) : ''} · ${fD(f(p.sal, 'Fecha'))} ${esc(String(f(p.sal, 'Hora')).slice(0, 5))} · ${esc(f(p.sal, 'Despachado por'))}${f(p.sal, 'Comentario') ? ' · ' + esc(f(p.sal, 'Comentario')) : ''}</p>` : '';
+  return `<div class="card it"><div class="row"><b class="sp">${esc(cli)}</b><span class="tag ${est === 'Borrador' ? 'w' : ''}">${esc(est)}</span></div>
+    <p class="mu">${esc(nro)}${f(r, 'Origen') ? ' · ' + esc(f(r, 'Origen')) : ''} · ${esc(f(r, 'Vendedor'))} · ingresó ${fD(p.fe)} ${esc(p.ho)} · <b>${gs(f(r, 'Total'))}</b></p>
+    <p style="font-size:13px;margin-top:6px">${it || '<span class="mu">Sin líneas</span>'}</p>${st}${sal}
+    <div class="row" style="margin-top:8px">${p.sal ? (S.yo.admin ? `<button class="btn g sm" data-undo="${esc(p.id)}">Deshacer salida</button>` : '') : `<button class="btn sm" data-sal="${esc(p.id)}">🚚 Registrar salida</button>`}<a class="btn g sm" href="${esc(f(r, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a>${comBtn('LOG', p.id, cli + ' · ' + nro)}</div></div>`;
+}
+V.ventas = () => {
+  if (!(S.data?.LOG_PEDIDOS?.h || []).length) return `<div class="card"><p class="mu">Los pedidos llegan con la próxima sincronización de Odoo (cada 30 minutos).</p></div>`;
+  const X = logistica(); const pend = X.filter(p => !p.sal); const done = X.filter(p => p.sal).sort((a, b) => (String(f(b.sal, 'Fecha')) + f(b.sal, 'Hora')).localeCompare(String(f(a.sal, 'Fecha')) + f(a.sal, 'Hora')));
+  const t = S.sub.log || 'pend'; const nf = pend.filter(p => p.falt.length).length;
+  const regla = fold('log_regla', '📋 Regla de despachos', `<div style="font-size:14px;line-height:1.5">
+    <p>La venta se confirma cuando el vendedor genera la <b>factura en borrador</b> en Odoo. La hora en que se crea ese borrador es la <b>hora de ingreso</b> del pedido.</p>
+    <p style="margin-top:8px"><b>1er despacho · 11:00</b>: sale todo lo que ingresó hasta las <b>10:45</b>.</p>
+    <p><b>2do despacho · 15:30 a 16:30</b>: sale todo el resto del día, lo que ingresó después de las 10:45 y hasta las <b>16:00</b>.</p>
+    <p><b>Después de las 16:00</b>: el pedido pasa al 1er despacho del día hábil siguiente. Lo que entra el sábado o el domingo sale el lunes a las 11:00.</p>
+    <p style="margin-top:8px"><b>Verificación de stock</b>: la app compara cada pedido con el stock de la app y muestra <span class="tag o">✅ STOCK OK</span> o <span class="tag e">⚠️ FALTANTE</span> con la cantidad que falta. El stock se reparte por orden de ingreso: el pedido que entró primero se atiende primero.</p>
+    <p style="margin-top:8px"><b>Salida</b>: al despachar, tocá <b>🚚 Registrar salida</b>. Se descuenta del stock de la app desde la ubicación que elijas (por defecto Depósito).</p></div>`, '', true);
+  const tabs = `<div class="tabs"><button data-lg="pend" class="${t === 'pend' ? 'on' : ''}">Por despachar (${pend.length})</button><button data-lg="done" class="${t === 'done' ? 'on' : ''}">Despachados (${done.length})</button></div>`;
+  if (t === 'done') return regla + tabs + (done.length ? done.slice(0, 100).map(cardPedido).join('') : '<div class="card"><p class="mu">Todavía no hay salidas registradas.</p></div>');
+  const G = {}; pend.forEach(p => { const k = p.dp.d + '|' + p.dp.n; (G[k] = G[k] || []).push(p); });
+  const res = `<div class="card"><div class="row"><b class="sp">${pend.length} pedido${pend.length === 1 ? '' : 's'} por despachar</b>${nf ? `<span class="tag e">${nf} con faltante</span>` : pend.length ? '<span class="tag o">Todo con stock</span>' : ''}</div><p class="mu">Ahora: ${ahoraHM()} · próximo corte ${ahoraHM() <= DESP.corte1 ? DESP.corte1 + ' (1er despacho 11:00)' : ahoraHM() < DESP.corte2 ? DESP.corte2 + ' (2do despacho 15:30 a 16:30)' : 'mañana 10:45'}</p></div>`;
+  const grupos = Object.keys(G).sort().map(k => { const L = G[k]; const dp = L[0].dp; const at = atrasado(dp);
+    return `<h3 style="margin-top:14px">${at ? '🔴 ' : '🕒 '}${esc(despLbl(dp))}${at ? ' <span class="tag e">atrasado</span>' : ''} <span class="mu">(${L.length})</span></h3>` + L.map(cardPedido).join(''); }).join('');
+  return regla + tabs + res + (grupos || '<div class="card"><p class="mu">No hay pedidos por despachar.</p></div>');
+};
+W.ventas = () => {
+  document.querySelectorAll('[data-lg]').forEach(b => b.onclick = () => { S.sub.log = b.dataset.lg; render(); });
+  wireComs();
+  document.querySelectorAll('[data-sal]').forEach(b => b.onclick = () => {
+    const p = logistica().find(x => x.id === b.dataset.sal); if (!p) return;
+    const ctrl = p.items.filter(i => i.ctrl);
+    modal(`<h3>Salida · ${esc(f(p.r, 'Cliente'))}</h3><p class="mu">${esc(f(p.r, 'Factura') || 'Borrador')} · ${esc(despLbl(p.dp))}</p>
+      ${p.falt.length ? `<p style="margin-top:6px"><span class="tag e">⚠️ FALTANTE</span> ${p.falt.map(x => `${fmt(x.f)} × ${esc(x.n)}`).join(' · ')}</p>` : ''}
+      <label>Sale desde</label><select id="sl_d">${['Depósito', 'Oficina', 'Taller'].map(l => `<option>${l}</option>`).join('')}</select>
+      ${ctrl.map((i, n) => `<label>${esc(i.producto)}</label><input id="sl_q${n}" type="number" inputmode="decimal" value="${i.cant}">`).join('')}
+      ${p.items.filter(i => !i.ctrl).length ? `<p class="mu" style="margin-top:6px">Sin control de stock: ${p.items.filter(i => !i.ctrl).map(i => esc(i.producto)).join(', ')}</p>` : ''}
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="sl_s" style="width:auto" ${ctrl.length ? '' : 'checked'}> <span>Sin salida de mercadería (servicio, ya entregado o retira otro día)</span></label>
+      <label>Comentario</label><textarea id="sl_c" rows="2" placeholder="Ej.: retiró el cliente, delivery Bolt, faltó 1 tubo…"></textarea>
+      <br><button class="btn" id="sl_b" style="width:100%">Confirmar salida</button>`, () => {
+      $('#sl_b').onclick = async () => {
+        const sin = $('#sl_s').checked;
+        const items = sin ? [] : ctrl.map((i, n) => ({ id: i.id, producto: i.producto, cant: num($('#sl_q' + n).value) }));
+        $('#sl_b').disabled = true;
+        try { await api('salida', { factura: p.id, numero: f(p.r, 'Factura'), cliente: f(p.r, 'Cliente'), desde: $('#sl_d').value, items, sinSalida: sin, com: $('#sl_c').value.trim() }); closeModal(); toast('Salida registrada'); await refresh(true); }
+        catch (e) { toast(e.message); $('#sl_b').disabled = false; }
+      };
+    });
+  });
+  document.querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {
+    b.disabled = true; try { await api('salidaDeshacer', { factura: b.dataset.undo }); toast('Salida deshecha: el stock volvió'); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
+  });
+};
 V.st = () => tablaGen('ST_ORDENES', ['RMA Odoo', 'Cliente', 'Fecha asignada', 'Hora', 'Técnico', 'Monto a pagar', 'Pagado']);
 V.comisiones = () => tablaGen('COMISIONES', ['Período', 'Factura', 'Cliente', 'Monto cobrado', 'Comisión', 'Estado'], 'Se completa con la sincronización de Odoo (próxima etapa). Solo lo ve la persona etiquetada y el administrador.');
 V.import = () => rows('IMPORTACIONES').map(i => `<div class="card it"><div class="row"><b class="sp">${esc(f(i, 'Producto'))}</b><span class="tag ${/SIN/i.test(f(i, 'Forwarder')) ? 'e' : 'w'}">${esc(f(i, 'Estado'))}</span></div>
