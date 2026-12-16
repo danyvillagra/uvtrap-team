@@ -11,8 +11,14 @@ const TOKEN_DAYS = 30;
 const TABS_TODOS = ['PRODUCTOS','UBICACIONES','CONTEOS','MOVIMIENTOS','RECETAS','TARIFAS','TALLER_OF','TALLER_REGISTROS',
   'CHAPAS_PEDIDOS','CHAPAS_LINEAS','CHAPAS_TANDAS','AGENDA','IMPORTACIONES','SOLICITUDES_COMPRA',
   'CONFIG','FACTURAS','FACTURAS_ANULADAS','FACTURAS_PENDIENTES','PEDIDOS','ENTREGAS','CLIENTES','PROVEEDORES','ST_ORDENES',
-  'GESTION','COMENTARIOS','FACTURAS_BORRADOR','ACTIVIDADES','CHATTER','LOG_PEDIDOS','LOG_LINEAS','LOG_SALIDAS'];
-const LOG_SAL_H = ['ID factura', 'Factura', 'Cliente', 'Fecha', 'Hora', 'Tipo', 'Desde', 'Despachado por', 'Comentario'];
+  'GESTION','COMENTARIOS','FACTURAS_BORRADOR','ACTIVIDADES','CHATTER','LOG_PEDIDOS','LOG_LINEAS','LOG_SALIDAS',
+  'COMPRAS','COMPRAS_LINEAS','RECEPCIONES','RESUMENES','TAREAS'];
+const LOG_SAL_H = ['ID factura', 'Factura', 'Cliente', 'Fecha', 'Hora', 'Tipo', 'Desde', 'Despachado por', 'Comentario', 'Odoo'];
+const COMPRAS_H = ['ID', 'Pedido', 'Proveedor', 'Estado', 'Fecha', 'Prevista', 'Total', 'Origen', 'Link Odoo'];
+const COMPRAS_LIN_H = ['ID pedido', 'ID línea', 'ID producto', 'Producto', 'Cantidad', 'Recibida', 'Unidad', 'Precio'];
+const RECEP_H = ['Fecha', 'Hora', 'ID pedido', 'Pedido', 'Proveedor', 'Hacia', 'Recibido por', 'Odoo', 'Detalle'];
+const RESUMENES_H = ['Fecha', 'Grupo', 'Hora', 'Resumen', 'Por'];
+const TAREAS_H = ['ID', 'Creada', 'Grupo', 'Tarea', 'Responsable', 'Vence', 'Estado', 'Hecha por', 'Fecha hecha', 'Origen'];
 const GESTION_H = ['Módulo', 'Referencia', 'Detalle', 'Cheque', 'No suma', 'Incobrable', 'Comentario', 'Actualizado por', 'Fecha'];
 const COMENT_H = ['Fecha', 'Usuario', 'Módulo', 'Referencia', 'Detalle', 'Comentario'];
 const TABS_ADMIN = ['GASTOS', 'FACTURA_LINEAS', 'BANCO'];
@@ -315,18 +321,86 @@ const ACTIONS = {
       'ID': uid_('MV'), 'Fecha': fecha, 'ID Odoo': it.id || '', 'Producto': it.producto, 'Tipo': 'Salida', 'Desde': desde,
       'Cantidad': num_(it.cant), 'Referencia': 'FAC-' + fid, 'Usuario': u.u, 'Comentario': 'Venta ' + (b.numero || 'borrador') + ' · ' + (b.cliente || '')
     })));
-    append_('LOG_SALIDAS', [[fid, b.numero || '', b.cliente || '', fecha, "'" + hora, sin ? 'Sin salida de mercadería' : 'Salida', sin ? '' : desde, u.u, b.com || '']]);
-    return { productos: items.length };
+    // Odoo: valida la entrega del pedido con las cantidades que salieron y deja un comentario de quién la registró
+    let odoo = '';
+    if (!sin) {
+      try {
+        const qty = {}; (b.odoo || []).forEach(x => { const k = Number(x.prod); if (k) qty[k] = (qty[k] || 0) + num_(x.cant); });
+        const pk = pickingsDeFactura_(fid);
+        if (!pk.length) odoo = 'Sin entrega pendiente en Odoo';
+        else odoo = 'Validada: ' + pk.map(p => odooValidar_(p.id, qty,
+          '🚚 Salida registrada en la app UVTRAP TEAM por <b>' + u.u + '</b> el ' + fecha + ' ' + hora + ' desde ' + desde + (b.com ? '. ' + b.com : '') + '.')).join(', ');
+      } catch (e) { odoo = 'ERROR: ' + e.message; }
+    }
+    append_('LOG_SALIDAS', [[fid, b.numero || '', b.cliente || '', fecha, "'" + hora, sin ? 'Sin salida de mercadería' : 'Salida', sin ? '' : desde, u.u, b.com || '', odoo]]);
+    return { productos: items.length, odoo };
   },
   // Deshacer una salida (solo admin): borra el registro y devuelve el stock
   salidaDeshacer: function (b, u) {
     if (!u.admin) throw new Error('Solo el administrador');
     const fid = String(b.factura || ''); const s = sh_('LOG_SALIDAS'); const t = table_('LOG_SALIDAS');
     const i = t.r.findIndex(r => String(r[0]) === fid); if (i < 0) throw new Error('No hay salida registrada');
+    const io = t.h.indexOf('Odoo'); if ((io >= 0 && /^Validada/.test(String(t.r[i][io]))) || /Odoo/.test(String(t.r[i][5])))
+      throw new Error('La entrega ya está validada en Odoo: para revertirla hay que hacer la devolución en Odoo');
     s.deleteRow(i + 2);
     const m = sh_('MOVIMIENTOS'); const tm = table_('MOVIMIENTOS'); const ir = ci_(tm.h, 'Referencia'), it = ci_(tm.h, 'Tipo');
     for (let k = tm.r.length - 1; k >= 0; k--) if (tm.r[k][it] === 'Salida' && String(tm.r[k][ir]) === 'FAC-' + fid) m.deleteRow(k + 2);
     return true;
+  },
+
+  // ── Órdenes de compra: recibir mercadería (suma stock en la app y valida la recepción en Odoo) ──
+  recibir: function (b, u) {
+    const po = Number(b.po); if (!po) throw new Error('Falta el pedido');
+    const hacia = ['Oficina', 'Depósito', 'Taller'].indexOf(b.hacia) >= 0 ? b.hacia : 'Depósito';
+    const items = (b.items || []).filter(it => num_(it.cant) > 0);
+    if (!items.length) throw new Error('Cargá al menos una cantidad recibida');
+    const fecha = hoy_(), hora = Utilities.formatDate(new Date(), TZ, 'HH:mm');
+    const o = odoo_('purchase.order', 'read', [[po]], { fields: ['name', 'state', 'partner_id'] })[0];
+    if (!o) throw new Error('No existe el pedido en Odoo');
+    let odoo = '';
+    try {
+      if (['draft', 'sent'].indexOf(o.state) >= 0) odoo_('purchase.order', 'button_confirm', [[po]]);
+      const pk = odoo_('stock.picking', 'search_read', [[['purchase_id', '=', po], ['picking_type_code', '=', 'incoming'], ['state', 'not in', ['done', 'cancel']]]], { fields: ['id', 'name'] });
+      if (!pk.length) throw new Error('El pedido no tiene recepción pendiente en Odoo');
+      const qty = {}; items.forEach(it => { const k = Number(it.prod); if (k) qty[k] = (qty[k] || 0) + num_(it.cant); });
+      const nota = '📦 Mercadería recibida en la app UVTRAP TEAM por <b>' + u.u + '</b> el ' + fecha + ' ' + hora + ' en ' + hacia + ': ' +
+        items.map(it => num_(it.cant) + ' × ' + it.nombre).join(', ') + (b.com ? '. ' + b.com : '') + '.';
+      odoo = 'Validada: ' + pk.map(p => odooValidar_(p.id, qty, '')).join(', ');
+      odoo_('purchase.order', 'message_post', [[po]], { body: nota, message_type: 'comment', subtype: 'mail.mt_note' });
+    } catch (e) { odoo = 'ERROR: ' + e.message; }
+    append_('MOVIMIENTOS', items.map(it => row_('MOVIMIENTOS', {
+      'ID': uid_('MV'), 'Fecha': fecha, 'ID Odoo': it.prod || '', 'Producto': it.nombre, 'Tipo': 'Entrada', 'Hacia': hacia,
+      'Cantidad': num_(it.cant), 'Referencia': o.name, 'Usuario': u.u, 'Comentario': 'Compra ' + o.name + ' · ' + m2o_(o.partner_id)
+    })));
+    ensureTab_('RECEPCIONES', RECEP_H);
+    append_('RECEPCIONES', [[fecha, "'" + hora, po, o.name, m2o_(o.partner_id), hacia, u.u, odoo, items.map(it => num_(it.cant) + ' × ' + it.nombre).join('; ') + (b.com ? ' · ' + b.com : '')]]);
+    try { // la solicitud de compra de la app queda como recibida
+      const t = table_('SOLICITUDES_COMPRA'); const ip = ci_(t.h, 'Pedido Odoo'), ie = ci_(t.h, 'Estado');
+      t.r.forEach((r, i) => { if (String(r[ip]) === o.name) sh_('SOLICITUDES_COMPRA').getRange(i + 2, ie + 1).setValue('Recibido'); });
+    } catch (e) { }
+    try { syncCompras_(); } catch (e) { }
+    return { odoo, productos: items.length };
+  },
+
+  // ── Tareas (las arma Agente 001 desde los resúmenes de los grupos) ──
+  tareaHecha: function (b, u) {
+    const t = table_('TAREAS'); const i = t.r.findIndex(r => String(r[0]) === String(b.id)); if (i < 0) throw new Error('No existe la tarea');
+    const ie = ci_(t.h, 'Estado'); const abierta = t.r[i][ie] !== 'Hecha';
+    if (!abierta && !u.admin) throw new Error('Solo el administrador reabre una tarea');
+    const s = sh_('TAREAS');
+    s.getRange(i + 2, ie + 1, 1, 3).setValues([abierta ? ['Hecha', u.u, ahora_()] : ['Pendiente', '', '']]);
+    return abierta ? 'hecha' : 'reabierta';
+  },
+  tareaNueva: function (b, u) {
+    if (!String(b.tarea || '').trim()) throw new Error('Escribí la tarea');
+    ensureTab_('TAREAS', TAREAS_H);
+    append_('TAREAS', [[uid_('TA'), ahora_(), b.grupo || '', String(b.tarea).trim(), b.resp || '', b.vence || '', 'Pendiente', '', '', 'app · ' + u.u]]);
+    return true;
+  },
+  tareaBorrar: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const t = table_('TAREAS'); const i = t.r.findIndex(r => String(r[0]) === String(b.id)); if (i < 0) throw new Error('No existe la tarea');
+    sh_('TAREAS').deleteRow(i + 2); return true;
   },
 
   // ── Chapas ANDIAMO ──
@@ -894,6 +968,8 @@ function syncCore_() {
     // ── Ventas y logística: facturas (borrador o validadas) desde la fecha de inicio, con su hora de ingreso ──
     try { syncLogistica_(link); } catch (e) { logSync_('Odoo', 'LOG_PEDIDOS', 0, 'ERROR: ' + e.message); }
 
+    // ── Órdenes de compra abiertas ──
+    try { syncCompras_(); } catch (e) { logSync_('Odoo', 'COMPRAS', 0, 'ERROR: ' + e.message); }
     // ── Comisiones por vendedor (COM_FACTURAS, COM_LINEAS) y "a rendir" desde el banco ──
     try { syncComisiones_(); } catch (e) { logSync_('Odoo', 'COM_FACTURAS', 0, 'ERROR: ' + e.message); }
 
@@ -933,6 +1009,81 @@ function syncLogistica_(link) {
   ensureTab_('LOG_LINEAS', ['ID factura', 'ID producto', 'Producto', 'Cantidad']);
   logSync_('Odoo', 'LOG_LINEAS', writeTab_('LOG_LINEAS', L), 'ok');
   ensureTab_('LOG_SALIDAS', LOG_SAL_H);
+  // Entregas validadas directo en Odoo → se registran como salida en la app y descuentan stock desde Depósito
+  try {
+    const ya = {}; table_('LOG_SALIDAS').r.forEach(r => ya[String(r[0])] = 1);
+    const pend = P.filter(r => !ya[String(r[0])] && r[2] && r[2] !== '—');
+    if (pend.length) {
+      const porSO = {}; pend.forEach(r => porSO[String(r[2])] = r);
+      const pk = sread_('stock.picking', [['origin', 'in', Object.keys(porSO)], ['picking_type_code', '=', 'outgoing'], ['state', '=', 'done']],
+        ['id', 'name', 'origin', 'date_done', 'write_uid'], 'date_done asc');
+      const S2 = [], M2 = [];
+      pk.forEach(p => {
+        const r = porSO[String(p.origin)]; if (!r || ya[String(r[0])]) return; ya[String(r[0])] = 1;
+        const dt = new Date(String(p.date_done).replace(' ', 'T') + 'Z');
+        const fe = Utilities.formatDate(dt, TZ, 'yyyy-MM-dd'), ho = Utilities.formatDate(dt, TZ, 'HH:mm');
+        const mv = sread_('stock.move', [['picking_id', '=', p.id], ['state', '=', 'done']], ['product_id', 'quantity_done'], 'id asc');
+        mv.forEach(m => { if (num_(m.quantity_done) > 0) M2.push(row_('MOVIMIENTOS', {
+          'ID': uid_('MV'), 'Fecha': fe, 'ID Odoo': m2oId_(m.product_id), 'Producto': m2o_(m.product_id).replace(/^\[[^\]]*\]\s*/, ''), 'Tipo': 'Salida', 'Desde': 'Depósito',
+          'Cantidad': num_(m.quantity_done), 'Referencia': 'FAC-' + r[0], 'Usuario': 'Odoo', 'Comentario': 'Venta ' + (r[1] || 'borrador') + ' · ' + r[3] + ' · validada en Odoo (' + p.name + ')'
+        })); });
+        S2.push([r[0], r[1] || '', r[3], fe, "'" + ho, 'Salida (validada en Odoo)', 'Depósito', m2o_(p.write_uid) || 'Odoo', '', p.name]);
+      });
+      append_('MOVIMIENTOS', M2); append_('LOG_SALIDAS', S2);
+      if (S2.length) logSync_('Odoo', 'LOG_SALIDAS', S2.length, 'ok (validadas en Odoo)');
+    }
+  } catch (e) { logSync_('Odoo', 'LOG_SALIDAS', 0, 'ERROR: ' + e.message); }
+}
+
+// Órdenes de compra y pedidos de presupuesto abiertos (presupuestos, o confirmadas con recepción pendiente)
+function syncCompras_() {
+  const pend = sread_('stock.picking', [['picking_type_code', '=', 'incoming'], ['state', 'not in', ['done', 'cancel']], ['purchase_id', '!=', false]], ['purchase_id'], 'id asc');
+  const conRecep = pend.map(p => m2oId_(p.purchase_id)).filter(Boolean);
+  const pos = sread_('purchase.order', ['|', ['state', 'in', ['draft', 'sent', 'to approve']], ['id', 'in', conRecep.length ? conRecep : [0]]],
+    ['id', 'name', 'partner_id', 'state', 'date_order', 'date_planned', 'amount_total', 'origin'], 'date_order desc');
+  const est = { draft: 'Presupuesto', sent: 'Presupuesto enviado', 'to approve': 'Por aprobar', purchase: 'Confirmada · recepción pendiente' };
+  const base = odooCfg_().url;
+  const F = pos.map(o => [o.id, o.name, m2o_(o.partner_id), est[o.state] || o.state, String(o.date_order || '').slice(0, 10), String(o.date_planned || '').slice(0, 10),
+    o.amount_total, val_(o.origin), base + '/web#id=' + o.id + '&model=purchase.order&view_type=form']);
+  ensureTab_('COMPRAS', COMPRAS_H); logSync_('Odoo', 'COMPRAS', writeTab_('COMPRAS', F), 'ok');
+  const L = []; const ids = pos.map(o => o.id);
+  if (ids.length) sread_('purchase.order.line', [['order_id', 'in', ids]], ['order_id', 'id', 'product_id', 'name', 'product_qty', 'qty_received', 'product_uom', 'price_unit'], 'id asc')
+    .forEach(l => L.push([m2oId_(l.order_id), l.id, m2oId_(l.product_id), (m2o_(l.product_id) || val_(l.name)).replace(/^\[[^\]]*\]\s*/, ''), l.product_qty, l.qty_received, m2o_(l.product_uom), l.price_unit]));
+  ensureTab_('COMPRAS_LINEAS', COMPRAS_LIN_H); writeTab_('COMPRAS_LINEAS', L);
+  ensureTab_('RECEPCIONES', RECEP_H); ensureTab_('RESUMENES', RESUMENES_H); ensureTab_('TAREAS', TAREAS_H);
+}
+
+// Entregas pendientes (salidas) del pedido de venta de una factura
+function pickingsDeFactura_(fid) {
+  const inv = odoo_('account.invoice', 'read', [[Number(fid)]], { fields: ['origin'] })[0];
+  const so = inv && val_(inv.origin); if (!so) return [];
+  return odoo_('stock.picking', 'search_read', [[['origin', '=', so], ['picking_type_code', '=', 'outgoing'], ['state', 'not in', ['done', 'cancel']]]], { fields: ['id', 'name'] });
+}
+// Valida una transferencia de Odoo con las cantidades dadas por producto {idProducto: cant} (lo que sobra de la transferencia queda como pendiente)
+function odooValidar_(pid, qty, nota) {
+  const moves = odoo_('stock.move', 'search_read', [[['picking_id', '=', pid], ['state', 'not in', ['done', 'cancel']]]], { fields: ['id', 'product_id', 'product_uom_qty', 'move_line_ids'] });
+  if (!moves.length) throw new Error('La transferencia no tiene productos pendientes');
+  const left = Object.assign({}, qty); let any = false;
+  moves.forEach(m => {
+    const p = m2oId_(m.product_id); const q = Math.min(num_(m.product_uom_qty), Math.max(left[p] || 0, 0)); left[p] = (left[p] || 0) - q;
+    if (q > 0) any = true;
+    try { odoo_('stock.move', 'write', [[m.id], { quantity_done: q }]); }
+    catch (e) { // con varias líneas reservadas se carga en las líneas
+      (m.move_line_ids || []).forEach((l, i) => odoo_('stock.move.line', 'write', [[l], { qty_done: i === 0 ? q : 0 }]));
+    }
+  });
+  if (!any) throw new Error('Los productos no coinciden con la transferencia de Odoo');
+  let r = odoo_('stock.picking', 'button_validate', [[pid]]);
+  for (let k = 0; k < 3 && r && typeof r === 'object' && r.res_model; k++) {
+    const ctx = r.context || {}; const m = r.res_model; let w;
+    if (m === 'stock.backorder.confirmation' || m === 'stock.immediate.transfer') { w = odoo_(m, 'create', [{ pick_ids: [[4, pid]] }], { context: ctx }); r = odoo_(m, 'process', [[w]], { context: ctx }); }
+    else if (m === 'stock.overprocessed.transfer') { w = odoo_(m, 'create', [{ picking_id: pid }], { context: ctx }); r = odoo_(m, 'action_confirm', [[w]], { context: ctx }); }
+    else throw new Error('Odoo pidió confirmar ' + m);
+  }
+  const st = odoo_('stock.picking', 'read', [[pid]], { fields: ['state', 'name'] })[0];
+  if (st.state !== 'done') throw new Error(st.name + ' quedó en estado ' + st.state);
+  if (nota) odoo_('stock.picking', 'message_post', [[pid]], { body: nota, message_type: 'comment', subtype: 'mail.mt_note' });
+  return st.name;
 }
 
 // ═════════════════════════ COMISIONES ═════════════════════════

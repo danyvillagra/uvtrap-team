@@ -16,7 +16,7 @@ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:v
 button,input,select,textarea{font:inherit;color:inherit}
 header{position:sticky;top:0;z-index:5;background:#fff;color:#141414;padding:8px 14px;display:flex;align-items:center;gap:10px;border-bottom:3px solid var(--vi)}
 header img{height:26px;display:block}
-header .t{font-size:13px;font-weight:600;color:#3b3aa8;flex:1;text-align:right}
+header .t{font-size:16px;font-weight:700;color:#3b3aa8;flex:1;text-align:right}
 header .u{font-size:12px;color:#5f5f6e}
 main{max-width:860px;margin:0 auto;padding:12px}
 nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--card);border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom)}
@@ -24,8 +24,8 @@ nav button{flex:1;border:0;background:none;padding:8px 2px 7px;font-size:11px;co
 nav button.on{color:var(--tx);font-weight:600;box-shadow:inset 0 3px 0 var(--vi)}
 nav button span{font-size:19px;line-height:1}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:14px;margin-bottom:12px}
-h2{font-size:17px;font-weight:600;margin:4px 0 10px}
-h3{font-size:15px;font-weight:600;margin-bottom:8px}
+h2{font-size:19px;font-weight:700;margin:4px 0 10px;color:var(--acd)}
+h3{font-size:16.5px;font-weight:700;margin-bottom:8px;color:var(--acd)}
 .mu{color:var(--mu);font-size:13px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sp{flex:1}
@@ -244,10 +244,11 @@ function render() {
   if (S.yo?.cambiar) { app.innerHTML = vCambiar(); wCambiar(); return; }
   if (!S.data) { app.innerHTML = '<div class="login"><p class="mu">Cargando datos…</p></div>'; refresh(true); return; }
   const title = { inicio: 'UVTRAP TEAM', inv: 'Inventario', taller: 'Taller', chapas: 'Chapas ANDIAMO', mas: 'Más' }[S.view] || (S.title || 'UVTRAP TEAM');
-  app.innerHTML = `<header><img src="logo.jpg" alt="UVTRAP"><span class="t">${esc(title === 'UVTRAP TEAM' ? 'TEAM' : title)}</span><span class="u">${esc(S.yo.u)}</span><button class="btn sm s" id="rf">↻</button></header>
+  app.innerHTML = `<header><img src="logo.jpg" alt="UVTRAP" id="hlogo" style="cursor:pointer" title="Inicio"><span class="t">${esc(title === 'UVTRAP TEAM' ? 'TEAM' : title)}</span><span class="u">${esc(S.yo.u)}</span><button class="btn sm s" id="rf">↻</button></header>
   <main id="mn">${(V[S.view] || V.inicio)()}</main>
   <nav>${Object.entries(VIEWS).map(([k, [i, l]]) => `<button data-v="${k}" class="${S.view === k || (k === 'mas' && !VIEWS[S.view]) ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
   $('#rf').onclick = () => refresh();
+  $('#hlogo').onclick = () => go('inicio', '');
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.view = b.dataset.v; render(); window.scrollTo(0, 0); });
   (W[S.view] || (() => { }))();
   wireListas();
@@ -370,8 +371,8 @@ function idFoto(nombre) {
 // ─── Inventario ───
 V.inv = () => {
   const t = S.sub.inv || 'stock';
-  const tabs = [['stock', 'Stock'], ['falt', 'Faltantes'], ['mov', 'Movimiento'], ['conteo', 'Conteo'], ['hist', 'Historial']];
-  return `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + (INV[t] || INV.stock)();
+  const tabs = [['stock', 'Stock'], ['falt', 'Faltantes'], ['compras', 'Órdenes de compra' + (rows('COMPRAS').length ? ' (' + rows('COMPRAS').length + ')' : '')], ['mov', 'Movimiento'], ['conteo', 'Conteo'], ['hist', 'Historial']];
+  return cardResumen('inv') + `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + (INV[t] || INV.stock)();
 };
 const INV = {};
 INV.stock = () => {
@@ -380,6 +381,80 @@ INV.stock = () => {
   return porGrupo(P).map(([k, t, L]) => fold('inv_' + k, esc(t), `<div class="tw"><table><tr><th>Producto</th>${locs.map(l => `<th class="n">${l === 'Por asignar' ? 'S/ubic.' : l}</th>`).join('')}<th class="n">Total</th><th class="n">Mín.</th></tr>
     ${L.map(p => `<tr><td><span class="pr">${thumb(p.id)}<span>${esc(p.nombre)}${k === 'tal' ? ' ' + GEAR : ''}${p.entrante ? ` <span class="tag">+${fmt(p.entrante)} en camino</span>` : ''}${p.usar === 'REVISAR' ? ' <span class="tag w">revisar</span>' : ''}</span></span></td>${locs.map(l => `<td class="n">${p.loc[l] !== undefined ? fmt(p.loc[l]) : ''}</td>`).join('')}<td class="n"><b>${fmt(p.total)}</b></td><td class="n">${p.min ? `<span class="tag ${p.falta ? 'e' : 'o'}">${fmt(p.min)}</span>` : ''}</td></tr>`).join('')}</table></div>`, `<span class="mu">${L.length}</span>`)).join('');
 };
+// ─── Resúmenes de los grupos de WhatsApp y tareas (los arma Agente 001; Dany 15/12) ───
+const GRUPOS_WA = [['ventas', 'VENTAS y LOGISTICA UVTRAP', /venta/i], ['st', 'SERVICIO TECNICO', /servicio/i], ['inv', 'INVENTARIO & COMPRAS', /inventario|compra/i], ['taller', 'TALLER (Producción)', /taller|produc/i]];
+const grupoKey = g => (GRUPOS_WA.find(x => x[2].test(String(g || ''))) || [''])[0];
+function resumenHoy(k) {
+  const R = rows('RESUMENES').filter(r => String(f(r, 'Fecha')).slice(0, 10) === hoy() && grupoKey(f(r, 'Grupo')) === k)
+    .sort((a, b) => String(f(b, 'Hora')).localeCompare(String(f(a, 'Hora'))));
+  return R[0] || null;
+}
+function cardResumen(k, abierto) {
+  const g = GRUPOS_WA.find(x => x[0] === k); const r = resumenHoy(k);
+  const body = r ? `<div style="white-space:pre-wrap;font-size:14px">${esc(f(r, 'Resumen'))}</div><p class="mu" style="margin-top:6px">Actualizado ${esc(String(f(r, 'Hora')).slice(0, 5))} · ${esc(f(r, 'Por') || 'Agente 001')}</p>`
+    : '<p class="mu">Todavía no hay resumen de hoy.</p>';
+  const nt = tareasAbiertas().filter(t => grupoKey(f(t, 'Grupo')) === k).length;
+  return fold('rs_' + k, '💬 ' + g[1] + ' · resumen de hoy', body, nt ? `<span class="tag w">${nt} tarea${nt === 1 ? '' : 's'}</span>` : '', !abierto);
+}
+const tareasAbiertas = () => rows('TAREAS').filter(t => f(t, 'Estado') !== 'Hecha' && f(t, 'Tarea'));
+function listaTareas(k) {
+  const T = rows('TAREAS').filter(t => f(t, 'Tarea') && (!k || grupoKey(f(t, 'Grupo')) === k));
+  const ab = T.filter(t => f(t, 'Estado') !== 'Hecha').sort((a, b) => String(f(a, 'Vence') || '9999').localeCompare(String(f(b, 'Vence') || '9999')));
+  const he = T.filter(t => f(t, 'Estado') === 'Hecha' && String(f(t, 'Fecha hecha')).slice(0, 10) === hoy());
+  const it = t => { const v = String(f(t, 'Vence')).slice(0, 10); const venc = v && v < hoy(); const hecha = f(t, 'Estado') === 'Hecha';
+    return `<div style="${hecha ? 'opacity:.55' : ''}"><div class="row"><span class="sp">${hecha ? '✅ <s>' : ''}${esc(f(t, 'Tarea'))}${hecha ? '</s>' : ''}</span>${v ? `<span class="tag ${hecha ? '' : venc ? 'e' : v === hoy() ? 'w' : 'o'}">${v === hoy() ? 'hoy' : fD(v)}</span>` : ''}</div>
+    <span class="mu">${[f(t, 'Responsable') ? '@' + f(t, 'Responsable') : '', !k ? (GRUPOS_WA.find(x => x[0] === grupoKey(f(t, 'Grupo'))) || ['', f(t, 'Grupo')])[1] : '', hecha ? 'hecha por ' + f(t, 'Hecha por') : ''].filter(Boolean).map(esc).join(' · ')}</span>
+    <div class="row" style="margin-top:6px">${!hecha ? `<button class="btn sm" data-tah="${esc(f(t, 'ID'))}">✓ Hecha</button>` : S.yo.admin ? `<button class="btn g sm" data-tah="${esc(f(t, 'ID'))}">↩ Reabrir</button>` : ''}${S.yo.admin ? `<button class="btn d sm" data-tab="${esc(f(t, 'ID'))}">Eliminar</button>` : ''}</div></div>`; };
+  return fold('ta_' + (k || 'all'), `✅ Tareas pendientes (${ab.length})`, `<div class="list">${ab.map(it).join('') || '<p class="mu">Sin tareas pendientes.</p>'}${he.map(it).join('')}</div>
+    <div class="row" style="margin-top:10px"><input id="tn_t" placeholder="Nueva tarea…" style="flex:1"><button class="btn s sm" id="tn_b">➕</button></div>`);
+}
+function wireTareas(k) {
+  document.querySelectorAll('[data-tah]').forEach(b => b.onclick = async () => { b.disabled = true; try { const r = await api('tareaHecha', { id: b.dataset.tah }); toast(r === 'hecha' ? 'Tarea hecha' : 'Tarea reabierta'); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; } });
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = async () => { if (!confirm('¿Eliminar esta tarea?')) return; b.disabled = true; try { await api('tareaBorrar', { id: b.dataset.tab }); toast('Tarea eliminada'); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; } });
+  const nb = $('#tn_b'); if (nb) nb.onclick = async () => { const t = $('#tn_t').value.trim(); if (!t) return; nb.disabled = true;
+    try { await api('tareaNueva', { tarea: t, grupo: k ? GRUPOS_WA.find(x => x[0] === k)[1] : '' }); toast('Tarea agregada'); await refresh(true); } catch (e) { toast(e.message); nb.disabled = false; } };
+}
+const conResumen = (k, html) => cardResumen(k) + html;
+
+// ─── Inventario › Órdenes de compra (presupuestos y compras con recepción pendiente en Odoo) ───
+INV.compras = () => {
+  const C = rows('COMPRAS'); const L = rows('COMPRAS_LINEAS'); const RC = rows('RECEPCIONES');
+  if (!(S.data?.COMPRAS?.h || []).length) return '<div class="card"><p class="mu">Las órdenes de compra llegan con la próxima sincronización de Odoo (cada 30 minutos).</p></div>';
+  const head = '<div class="card"><p class="mu">Presupuestos y órdenes de compra abiertos en Odoo. Al llegar la mercadería tocá <b>📦 Recibir</b>: suma el stock en la app y valida la recepción en Odoo con tu nombre (si era presupuesto, lo confirma).</p></div>';
+  const recs = RC.slice().reverse().slice(0, 15);
+  return head + (C.map(c => {
+    const id = String(f(c, 'ID')); const ls = L.filter(l => String(f(l, 'ID pedido')) === id);
+    const last = RC.filter(r => String(f(r, 'ID pedido')) === id).pop();
+    return `<div class="card it"><div class="row"><b class="sp">${esc(f(c, 'Pedido'))} · ${esc(f(c, 'Proveedor'))}</b><span class="tag ${/Confirmada/.test(f(c, 'Estado')) ? 'o' : 'w'}">${esc(f(c, 'Estado'))}</span></div>
+      <p class="mu">${fD(f(c, 'Fecha'))}${f(c, 'Prevista') ? ' · llega ' + fD(f(c, 'Prevista')) : ''} · <b>${gs(f(c, 'Total'))}</b>${f(c, 'Origen') ? ' · ' + esc(f(c, 'Origen')) : ''}</p>
+      <div style="font-size:13px;margin-top:6px">${ls.map(l => `${thumb(f(l, 'ID producto'))} ${fmt(f(l, 'Cantidad'))} ${esc(f(l, 'Unidad') || '')} × ${esc(f(l, 'Producto'))}${num(f(l, 'Recibida')) ? ` <span class="tag o">recibido ${fmt(f(l, 'Recibida'))}</span>` : ''}`).join('<br>')}</div>
+      ${last && /^ERROR/.test(f(last, 'Odoo')) ? `<p class="mu" style="margin-top:6px"><span class="tag e">Odoo</span> ${esc(f(last, 'Odoo'))}</p>` : ''}
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-rec="${esc(id)}">📦 Recibir</button><a class="btn g sm" href="${esc(f(c, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a>${comBtn('COMPRA', f(c, 'Pedido'), f(c, 'Proveedor'))}</div></div>`;
+  }).join('') || '<div class="card"><p>✅ No hay órdenes de compra abiertas.</p></div>')
+    + (recs.length ? fold('inv_rec', `Últimas recepciones (${recs.length})`, `<div class="list">${recs.map(r => `<div><div class="row"><b class="sp">${esc(f(r, 'Pedido'))} · ${esc(f(r, 'Proveedor'))}</b><span class="mu">${fD(f(r, 'Fecha'))} ${esc(String(f(r, 'Hora')).slice(0, 5))}</span></div><span class="mu">${esc(f(r, 'Detalle'))} → ${esc(f(r, 'Hacia'))} · ${esc(f(r, 'Recibido por'))} · Odoo: ${esc(f(r, 'Odoo'))}</span></div>`).join('')}</div>`, '', true) : '');
+};
+function wireCompras() {
+  document.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => {
+    const c = rows('COMPRAS').find(x => String(f(x, 'ID')) === b.dataset.rec); if (!c) return;
+    const ls = rows('COMPRAS_LINEAS').filter(l => String(f(l, 'ID pedido')) === b.dataset.rec);
+    modal(`<h3>Recibir · ${esc(f(c, 'Pedido'))}</h3><p class="mu">${esc(f(c, 'Proveedor'))} · ${esc(f(c, 'Estado'))}</p>
+      <label>Entra en</label><select id="rc_h">${['Depósito', 'Oficina', 'Taller'].map(l => `<option>${l}</option>`).join('')}</select>
+      ${ls.map((l, n) => { const pend = Math.max(num(f(l, 'Cantidad')) - num(f(l, 'Recibida')), 0); return `<label>${esc(f(l, 'Producto'))} <span class="mu">(pedido ${fmt(f(l, 'Cantidad'))}${num(f(l, 'Recibida')) ? ', ya recibido ' + fmt(f(l, 'Recibida')) : ''})</span></label><input id="rc_q${n}" type="number" inputmode="decimal" value="${pend}">`; }).join('')}
+      <p class="mu" style="margin-top:6px">Si llegó menos, cargá lo que llegó: el resto queda pendiente en Odoo.</p>
+      <label>Comentario</label><textarea id="rc_c" rows="2" placeholder="Ej.: faltó 1 caja, llegó con remito 123…"></textarea>
+      <br><button class="btn" id="rc_b" style="width:100%">Confirmar recepción</button>`, () => {
+      $('#rc_b').onclick = async () => {
+        const items = ls.map((l, n) => ({ prod: f(l, 'ID producto'), nombre: f(l, 'Producto'), cant: num($('#rc_q' + n).value) })).filter(i => i.cant > 0);
+        if (!items.length) return toast('Cargá lo que llegó');
+        $('#rc_b').disabled = true;
+        try { const r = await api('recibir', { po: b.dataset.rec, hacia: $('#rc_h').value, items, com: $('#rc_c').value.trim() }); closeModal();
+          toast(/^ERROR/.test(r.odoo || '') ? 'Stock sumado en la app. Odoo: ' + r.odoo : 'Recibido · ' + (r.odoo || '')); await refresh(true); }
+        catch (e) { toast(e.message); $('#rc_b').disabled = false; }
+      };
+    });
+  });
+}
+
 INV.falt = () => {
   const P = Object.values(stock()).filter(p => p.falta && p.usar !== 'NO');
   const sol = rows('SOLICITUDES_COMPRA');
@@ -418,7 +493,7 @@ INV.hist = () => {
   return `<div class="card"><h3>Últimos movimientos</h3><div class="tw"><table><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th class="n">Cant.</th><th>De → A</th><th>Usuario</th></tr>
   ${M.map(m => `<tr><td>${fD(f(m, 'Fecha'))}</td><td>${esc(f(m, 'Producto'))}</td><td>${esc(f(m, 'Tipo'))}</td><td class="n">${fmt(f(m, 'Cantidad'))}</td><td>${esc(f(m, 'Desde'))} → ${esc(f(m, 'Hacia'))}</td><td>${esc(f(m, 'Usuario'))}</td></tr>`).join('') || '<tr><td colspan="6" class="mu">Sin movimientos todavía</td></tr>'}</table></div></div>`;
 };
-W.inv = () => { wireComs();
+W.inv = () => { wireComs(); wireCompras();
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.sub.inv = b.dataset.t; render(); });
   const P = stock();
   document.querySelectorAll('[data-sol]').forEach(b => b.onclick = async () => {
@@ -473,7 +548,7 @@ function tarifa(etapa, prod) {
 V.taller = () => {
   const t = S.sub.tal || 'reg';
   const tabs = [['reg', 'Registrar'], ['of', 'Órdenes'], ['pagos', 'Pagos'], ['rec', 'Recetas']];
-  return `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + (TAL[t] || TAL.reg)();
+  return cardResumen('taller') + `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + (TAL[t] || TAL.reg)();
 };
 const TAL = {};
 TAL.reg = () => {
@@ -796,13 +871,13 @@ V.agenda = () => {
   const it = a => `<div><div class="row"><b class="sp">${fD(f(a, 'Fecha'))} ${esc(f(a, 'Hora'))} · ${esc(f(a, 'Título'))}</b><span class="tag">${esc(f(a, 'Tipo'))}</span></div><span class="mu">${[f(a, 'Cliente'), f(a, 'Factura'), f(a, 'Monto') ? gs(f(a, 'Monto')) : '', f(a, 'Comentario')].filter(Boolean).map(esc).join(' · ')}</span></div>`;
   const AC = actividades(); const est = { Vencida: '🔴', Hoy: '🟡', 'Próxima': '🟢' };
   const actHtml = AC.length ? fold('ag_odoo', `Actividades de Odoo en facturas (${AC.length})`, `<div class="list">${AC.map(a => `<div><div class="row"><b class="sp">${est[f(a, 'Estado')] || '📋'} ${esc(f(a, 'Resumen') || f(a, 'Tipo'))}</b><span class="tag ${f(a, 'Estado') === 'Vencida' ? 'e' : f(a, 'Estado') === 'Hoy' ? 'w' : 'o'}">${f(a, 'Estado') === 'Vencida' ? 'vencida ' + fD(f(a, 'Vence')) : f(a, 'Estado') === 'Hoy' ? 'hoy' : fD(f(a, 'Vence'))}</span></div><span class="mu">${esc(f(a, 'Tipo'))} · ${esc(f(a, 'Factura'))} · ${esc(f(a, 'Responsable'))}${f(a, 'Nota') ? ' · ' + esc(f(a, 'Nota')) : ''} · <a href="${esc(f(a, 'Link Odoo'))}" target="odoo_window" rel="noopener">Odoo</a></span>${S.yo.admin ? `<div style="margin-top:6px"><button class="btn g sm" data-acth="${esc(f(a, 'ID'))}">✓ Marcar hecha</button></div>` : ''}</div>`).join('')}</div>`) : '';
-  return `<div class="card"><p class="mu">Agenda del equipo. Los eventos los carga Agente 001 en el calendario de dany022.ia; los cobros a crédito se avisan 3 días antes y el día del vencimiento.</p></div>${actHtml}
+  return `<div class="card"><p class="mu">Agenda del equipo. La maneja Agente 001: los eventos los carga en el calendario de dany022.ia y los resúmenes salen de los grupos de WhatsApp (solo los de hoy). Los cobros a crédito se avisan 3 días antes y el día del vencimiento.</p></div>${GRUPOS_WA.map(g => cardResumen(g[0], true)).join('')}${listaTareas('')}${actHtml}
   <div class="card"><h3>Próximos</h3><div class="list">${fut.map(it).join('') || '<p class="mu">Nada agendado</p>'}</div></div>
   ${pas.length ? `<div class="card"><h3>Pasados</h3><div class="list">${pas.map(it).join('')}</div></div>` : ''}`;
 };
-W.agenda = () => document.querySelectorAll('[data-acth]').forEach(b => b.onclick = async () => {
+W.agenda = () => { wireTareas(''); document.querySelectorAll('[data-acth]').forEach(b => b.onclick = async () => {
   b.disabled = true; try { await api('actividadHecha', { ids: [b.dataset.acth] }); toast('Actividad hecha en Odoo'); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
-});
+}); };
 V.facturas = () => {
   const anu = new Set(facturas().filter(x => x.anulada).map(x => x.fiscal));
   const R0 = rows('FACTURAS_PENDIENTES').filter(r => !anu.has(f(r, 'N° fiscal'))); if (!R0.length) return tablaGen('FACTURAS_PENDIENTES', []);
@@ -868,8 +943,8 @@ function logistica() {
   // el stock se reparte por orden de ingreso: el primero que entró es el primero que se atiende
   X.forEach(p => p.lin.forEach(l => {
     const q = num(f(l, 'Cantidad')); const k = keyOf(f(l, 'ID producto'), f(l, 'Producto')); const pr = P[k];
-    if (!pr || pr.usar === 'NO' || q <= 0) { p.items.push({ producto: f(l, 'Producto'), cant: q, ctrl: false }); return; }
-    p.items.push({ id: pr.id || f(l, 'ID producto'), producto: pr.nombre, cant: q, ctrl: true, k });
+    if (!pr || pr.usar === 'NO' || q <= 0) { p.items.push({ producto: f(l, 'Producto'), cant: q, ctrl: false, prod: f(l, 'ID producto') }); return; }
+    p.items.push({ id: pr.id || f(l, 'ID producto'), producto: pr.nombre, cant: q, ctrl: true, k, prod: f(l, 'ID producto') });
     if (p.sal) return;
     const av = disp[k] || 0; if (av < q) p.falt.push({ n: pr.nombre, f: q - Math.max(av, 0) }); disp[k] = av - q;
   }));
@@ -880,7 +955,7 @@ function cardPedido(p) {
   const st = p.sal ? '' : p.falt.length ? `<div class="sal" style="margin-top:6px"><span class="tag e">⚠️ FALTANTE</span> ${p.falt.map(x => `<b>${fmt(x.f)}</b> × ${esc(x.n)}`).join(' · ')}</div>`
     : p.items.some(i => i.ctrl) ? `<div style="margin-top:6px"><span class="tag o">✅ STOCK OK</span></div>` : `<div style="margin-top:6px"><span class="tag">Sin productos con control de stock</span></div>`;
   const it = p.items.map(i => `${fmt(i.cant)} × ${esc(i.producto)}${i.ctrl ? '' : ' <span class="mu">(sin control)</span>'}`).join('<br>');
-  const sal = p.sal ? `<p class="mu" style="margin-top:6px">🚚 ${esc(f(p.sal, 'Tipo'))}${f(p.sal, 'Desde') ? ' desde ' + esc(f(p.sal, 'Desde')) : ''} · ${fD(f(p.sal, 'Fecha'))} ${esc(String(f(p.sal, 'Hora')).slice(0, 5))} · ${esc(f(p.sal, 'Despachado por'))}${f(p.sal, 'Comentario') ? ' · ' + esc(f(p.sal, 'Comentario')) : ''}</p>` : '';
+  const sal = p.sal ? `<p class="mu" style="margin-top:6px">🚚 ${esc(f(p.sal, 'Tipo'))}${f(p.sal, 'Desde') ? ' desde ' + esc(f(p.sal, 'Desde')) : ''} · ${fD(f(p.sal, 'Fecha'))} ${esc(String(f(p.sal, 'Hora')).slice(0, 5))} · ${esc(f(p.sal, 'Despachado por'))}${f(p.sal, 'Comentario') ? ' · ' + esc(f(p.sal, 'Comentario')) : ''}${f(p.sal, 'Odoo') ? `<br><span class="tag ${/^ERROR/.test(f(p.sal, 'Odoo')) ? 'e' : 'o'}">Odoo</span> ${esc(f(p.sal, 'Odoo'))}` : ''}</p>` : '';
   return `<div class="card it"><div class="row"><b class="sp">${esc(cli)}</b><span class="tag ${est === 'Borrador' ? 'w' : ''}">${esc(est)}</span></div>
     <p class="mu">${esc(nro)}${f(r, 'Origen') ? ' · ' + esc(f(r, 'Origen')) : ''} · ${esc(f(r, 'Vendedor'))} · ingresó ${fD(p.fe)} ${esc(p.ho)} · <b>${gs(f(r, 'Total'))}</b></p>
     <p style="font-size:13px;margin-top:6px">${it || '<span class="mu">Sin líneas</span>'}</p>${st}${sal}
@@ -898,12 +973,12 @@ V.ventas = () => {
     <p style="margin-top:8px"><b>Verificación de stock</b>: la app compara cada pedido con el stock de la app y muestra <span class="tag o">✅ STOCK OK</span> o <span class="tag e">⚠️ FALTANTE</span> con la cantidad que falta. El stock se reparte por orden de ingreso: el pedido que entró primero se atiende primero.</p>
     <p style="margin-top:8px"><b>Salida</b>: al despachar, tocá <b>🚚 Registrar salida</b>. Se descuenta del stock de la app desde la ubicación que elijas (por defecto Depósito).</p></div>`, '', true);
   const tabs = `<div class="tabs"><button data-lg="pend" class="${t === 'pend' ? 'on' : ''}">Por despachar (${pend.length})</button><button data-lg="done" class="${t === 'done' ? 'on' : ''}">Despachados (${done.length})</button></div>`;
-  if (t === 'done') return regla + tabs + (done.length ? done.slice(0, 100).map(cardPedido).join('') : '<div class="card"><p class="mu">Todavía no hay salidas registradas.</p></div>');
+  if (t === 'done') return cardResumen('ventas') + regla + tabs + (done.length ? done.slice(0, 100).map(cardPedido).join('') : '<div class="card"><p class="mu">Todavía no hay salidas registradas.</p></div>');
   const G = {}; pend.forEach(p => { const k = p.dp.d + '|' + p.dp.n; (G[k] = G[k] || []).push(p); });
   const res = `<div class="card"><div class="row"><b class="sp">${pend.length} pedido${pend.length === 1 ? '' : 's'} por despachar</b>${nf ? `<span class="tag e">${nf} con faltante</span>` : pend.length ? '<span class="tag o">Todo con stock</span>' : ''}</div><p class="mu">Ahora: ${ahoraHM()} · próximo corte ${ahoraHM() <= DESP.corte1 ? DESP.corte1 + ' (1er despacho 11:00)' : ahoraHM() < DESP.corte2 ? DESP.corte2 + ' (2do despacho 15:30 a 16:30)' : 'mañana 10:45'}</p></div>`;
   const grupos = Object.keys(G).sort().map(k => { const L = G[k]; const dp = L[0].dp; const at = atrasado(dp);
     return `<h3 style="margin-top:14px">${at ? '🔴 ' : '🕒 '}${esc(despLbl(dp))}${at ? ' <span class="tag e">atrasado</span>' : ''} <span class="mu">(${L.length})</span></h3>` + L.map(cardPedido).join(''); }).join('');
-  return regla + tabs + res + (grupos || '<div class="card"><p class="mu">No hay pedidos por despachar.</p></div>');
+  return cardResumen('ventas') + regla + tabs + res + (grupos || '<div class="card"><p class="mu">No hay pedidos por despachar.</p></div>');
 };
 W.ventas = () => {
   document.querySelectorAll('[data-lg]').forEach(b => b.onclick = () => { S.sub.log = b.dataset.lg; render(); });
@@ -922,8 +997,9 @@ W.ventas = () => {
       $('#sl_b').onclick = async () => {
         const sin = $('#sl_s').checked;
         const items = sin ? [] : ctrl.map((i, n) => ({ id: i.id, producto: i.producto, cant: num($('#sl_q' + n).value) }));
+        const odoo = sin ? [] : p.items.map(i => ({ prod: i.prod, cant: i.ctrl ? num($('#sl_q' + ctrl.indexOf(i)).value) : i.cant }));
         $('#sl_b').disabled = true;
-        try { await api('salida', { factura: p.id, numero: f(p.r, 'Factura'), cliente: f(p.r, 'Cliente'), desde: $('#sl_d').value, items, sinSalida: sin, com: $('#sl_c').value.trim() }); closeModal(); toast('Salida registrada'); await refresh(true); }
+        try { const r = await api('salida', { factura: p.id, numero: f(p.r, 'Factura'), cliente: f(p.r, 'Cliente'), desde: $('#sl_d').value, items, odoo, sinSalida: sin, com: $('#sl_c').value.trim() }); closeModal(); toast(/^ERROR/.test(r.odoo || '') ? 'Salida registrada en la app. Odoo: ' + r.odoo : 'Salida registrada' + (r.odoo ? ' · Odoo: ' + r.odoo : '')); await refresh(true); }
         catch (e) { toast(e.message); $('#sl_b').disabled = false; }
       };
     });
@@ -932,7 +1008,7 @@ W.ventas = () => {
     b.disabled = true; try { await api('salidaDeshacer', { factura: b.dataset.undo }); toast('Salida deshecha: el stock volvió'); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; }
   });
 };
-V.st = () => tablaGen('ST_ORDENES', ['RMA Odoo', 'Cliente', 'Fecha asignada', 'Hora', 'Técnico', 'Monto a pagar', 'Pagado']);
+V.st = () => cardResumen('st') + tablaGen('ST_ORDENES', ['RMA Odoo', 'Cliente', 'Fecha asignada', 'Hora', 'Técnico', 'Monto a pagar', 'Pagado']);
 // ─── Comisiones (copiado del artefacto "Comisiones Manuel Florentin" el 08/12/2026; desde ahí se actualiza en la app) ───
 // Datos: COM_VENDEDORES (config), COM_FACTURAS y COM_LINEAS (Odoo, cada 30 min), COM_RENDIR (transferencias "a rendir"),
 // FACTURAS_ANULADAS (anulaciones manuales compartidas). Cada vendedor ve solo lo suyo; el admin ve todo.
@@ -1408,6 +1484,7 @@ V.gastos = () => {
 V.banco = () => {
   if (!S.yo.admin) return '';
   const B = banco(); const q = S.sub.bk || (S.sub.bk = {});
+  if (q.d === undefined) { q.d = hoy().slice(0, 8) + '01'; q.h = ''; } // por defecto: ingresos y egresos del mes en curso
   const cps = [...new Set(B.map(b => b.cp).filter(Boolean))].sort();
   const t = (q.t || '').toLowerCase();
   const L = B.filter(b => (!q.tipo || b.tipo === q.tipo) && (!q.d || b.fecha >= q.d) && (!q.h || b.fecha <= q.h) && (!q.cp || b.cp === q.cp) &&
@@ -1424,7 +1501,7 @@ V.banco = () => {
     <div><label>Monto desde</label><input id="bk_min" type="number" inputmode="numeric" value="${esc(q.min || '')}"></div><div><label>Monto hasta</label><input id="bk_max" type="number" inputmode="numeric" value="${esc(q.max || '')}"></div></div>
     <label>Proveedor / nombre</label>${sel('bk_cp', cps.map(c => [c, c]), q.cp, 'Todos')}
     <label>Descripción, nombre o comprobante</label><input id="bk_t" value="${esc(q.t || '')}" placeholder="Ej.: movilidad, FAC 3197, ANDIAMO…">
-    <div class="row" style="margin-top:10px"><button class="btn g sm" id="bk_x">Limpiar filtros</button><span class="sp"></span><span class="mu">${L.length} movimientos</span></div></div>
+    <div class="row" style="margin-top:10px"><button class="btn g sm" id="bk_x">Mes en curso</button><button class="btn g sm" id="bk_todo">Ver todo</button><span class="sp"></span><span class="mu">${L.length} movimientos</span></div></div>
   <div class="g3" style="margin-bottom:12px"><div class="kpi o"><span class="mu">Ingresos</span><b>${gs(ing)}</b></div><div class="kpi e"><span class="mu">Egresos</span><b>${gs(egr)}</b></div><div class="kpi"><span class="mu">Neto</span><b>${gs(ing - egr)}</b></div></div>
   ${Object.keys(meses).sort().reverse().map((m, i) => fold('bk_' + m, mesLbl(m), `<div class="list">${meses[m].map(it).join('')}</div>`, `<span class="mu">${meses[m].length}</span>`, i > 1)).join('') || `<div class="card"><p class="mu">${B.length ? 'Sin movimientos con esos filtros.' : 'Todavía no hay movimientos cargados. Se llenan solos con los avisos de Itaú.'}</p></div>`}
   ${fold('bk_man', '➕ Cargar movimiento a mano', `<p class="mu">Para lo que no llega por aviso de Itaú (efectivo, otro banco).</p>
@@ -1437,6 +1514,7 @@ W.banco = () => {
   if (!$('#bk_tipo')) return; const q = S.sub.bk; const set = (k, v) => { q[k] = v; render(); };
   [['bk_tipo', 'tipo'], ['bk_conc', 'conc'], ['bk_d', 'd'], ['bk_h', 'h'], ['bk_min', 'min'], ['bk_max', 'max'], ['bk_cp', 'cp'], ['bk_t', 't']].forEach(([id, k]) => { $('#' + id).onchange = e => set(k, e.target.value); });
   $('#bk_x').onclick = () => { S.sub.bk = {}; S.bq.banco = ''; render(); };
+  const bt = $('#bk_todo'); if (bt) bt.onclick = () => { S.sub.bk = { d: '', h: '' }; render(); };
   $('#bk_cc').onclick = async () => { try { const r = await api('bancoConciliar'); toast(r.conciliados ? r.conciliados + ' pagos conciliados' : 'Nada nuevo para conciliar'); await refresh(true); } catch (e) { toast(e.message); } };
   $('#bm_b').onclick = async () => {
     const body = { tipo: $('#bm_t').value, fecha: $('#bm_f').value, monto: $('#bm_m').value, comprobante: $('#bm_c').value.trim(), contraparte: $('#bm_n').value.trim(), concepto: $('#bm_d').value.trim() };
