@@ -192,8 +192,13 @@ function logout() { S.tok = null; S.yo = null; ls.del(LS.tok); ls.del(LS.yo); re
 
 // ─── Cálculo de stock ───
 // raw=true: sin unificar duplicados (solo para las filas de PRODUCTOS); el resto de movimientos y conteos se suman al producto original
-function keyOf(id, name, raw) { if (id === '' || id === null || id === undefined || String(id).trim() === '') return 'n:' + name; const i = String(id).trim(); return 'id:' + (!raw && ALIAS[i] ? ALIAS[i][0] : i); }
-function stock() {
+// sin código: se busca el producto por su nombre (la receta de empaque nombra la trampa armada sin código)
+let NOMID = { d: null, m: {} };
+function idPorNombre(n) { if (NOMID.d !== S.data) { NOMID = { d: S.data, m: {} }; rows('PRODUCTOS').forEach(p => { const i = String(f(p, 'ID Odoo') ?? '').trim(); if (i) NOMID.m[f(p, 'Producto')] = i; }); } return NOMID.m[n] || ''; }
+function keyOf(id, name, raw) { if (id === '' || id === null || id === undefined || String(id).trim() === '') { id = idPorNombre(name); if (!id) return 'n:' + name; } const i = String(id).trim(); return 'id:' + (!raw && ALIAS[i] ? ALIAS[i][0] : i); }
+// hasta: {f, h} calcula el stock a ese momento (para validar un conteo)
+const hm = v => { const m = String(v || '').match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
+function stock(hasta) {
   const P = {}; // key -> {id, nombre, cat, unidad, usar, min, origen, rep, loc:{}, total, entrante}
   rows('PRODUCTOS').forEach(p => {
     const k = keyOf(f(p, 'ID Odoo'), f(p, 'Producto'), true);
@@ -204,7 +209,8 @@ function stock() {
   rows('CONTEOS').forEach(c => {
     const k = keyOf(f(c, 'ID Odoo'), f(c, 'Producto')); const p = ens(k, f(c, 'Producto'));
     const loc = f(c, 'Ubicación') || 'Por asignar'; const fe = String(f(c, 'Fecha')).slice(0, 10);
-    if (!p.base[loc] || p.base[loc].f <= fe) p.base[loc] = { f: fe, q: num(f(c, 'Cantidad contada')) };
+    const ho = hm(f(c, 'Hora'));
+    if (!p.base[loc] || p.base[loc].f < fe || (p.base[loc].f === fe && p.base[loc].h <= ho)) p.base[loc] = { f: fe, h: ho, q: num(f(c, 'Cantidad contada')) };
   });
   Object.values(P).forEach(p => {
     const pa = p.base['Por asignar'];
@@ -212,18 +218,20 @@ function stock() {
     Object.keys(p.base).forEach(l => p.loc[l] = p.base[l].q);
     p.f0 = pa ? pa.f : '';
   });
-  const apply = (p, loc, q, fe) => {
-    const bf = p.base[loc] ? p.base[loc].f : (p.f0 || '');
-    if (fe <= bf) return;
+  const apply = (p, loc, q, fe, ho) => {
+    const b = p.base[loc]; const bf = b ? b.f : (p.f0 || '');
+    if (fe < bf) return;
+    if (fe === bf && !(b && b.h && ho && ho > b.h)) return; // mismo día: cuenta solo si fue después de la hora del conteo
+    if (hasta && (fe > hasta.f || (fe === hasta.f && ho && ho > hasta.h))) return;
     p.loc[loc] = (p.loc[loc] || 0) + q;
   };
   rows('MOVIMIENTOS').forEach(m => {
     const k = keyOf(f(m, 'ID Odoo'), f(m, 'Producto')); const p = ens(k, f(m, 'Producto'));
     const q = num(f(m, 'Cantidad')); const t = f(m, 'Tipo'); const fe = String(f(m, 'Fecha')).slice(0, 10);
-    const de = f(m, 'Desde'), ha = f(m, 'Hacia');
-    if (t === 'Entrada' || t === 'Producción' || t === 'Ajuste') apply(p, ha || 'Depósito', q, fe);
-    else if (t === 'Salida' || t === 'Consumo taller') apply(p, de || 'Depósito', -q, fe);
-    else if (t === 'Traspaso') { apply(p, de, -q, fe); apply(p, ha, q, fe); }
+    const de = f(m, 'Desde'), ha = f(m, 'Hacia'), ho = hm(f(m, 'Hora'));
+    if (t === 'Entrada' || t === 'Producción' || t === 'Ajuste') apply(p, ha || 'Depósito', q, fe, ho);
+    else if (t === 'Salida' || t === 'Consumo taller') apply(p, de || 'Depósito', -q, fe, ho);
+    else if (t === 'Traspaso') { apply(p, de, -q, fe, ho); apply(p, ha, q, fe, ho); }
   });
   rows('IMPORTACIONES').forEach(i => {
     if (/^Recibido/i.test(f(i, 'Estado'))) return;
@@ -420,20 +428,46 @@ const conResumen = (k, html) => cardResumen(k) + html;
 INV.compras = () => {
   const C = rows('COMPRAS'); const L = rows('COMPRAS_LINEAS'); const RC = rows('RECEPCIONES');
   if (!(S.data?.COMPRAS?.h || []).length) return '<div class="card"><p class="mu">Las órdenes de compra llegan con la próxima sincronización de Odoo (cada 30 minutos).</p></div>';
-  const head = '<div class="card"><p class="mu">Presupuestos y órdenes de compra abiertos en Odoo. Al llegar la mercadería tocá <b>📦 Recibir</b>: suma el stock en la app y valida la recepción en Odoo con tu nombre (si era presupuesto, lo confirma).</p></div>';
+  const head = '<div class="card"><p class="mu">Presupuestos y órdenes de compra abiertos en Odoo. Pasos: <b>pedir el pago</b> → Dany paga → <b>subir la factura</b> → <b>📦 Recibir</b> la mercadería → Miguel carga la factura en Odoo. Recibir suma el stock en la app y valida la recepción en Odoo.</p></div>';
   const recs = RC.slice().reverse().slice(0, 15);
   return head + (C.map(c => {
     const id = String(f(c, 'ID')); const ls = L.filter(l => String(f(l, 'ID pedido')) === id);
-    const last = RC.filter(r => String(f(r, 'ID pedido')) === id).pop();
+    const last = RC.filter(r => String(f(r, 'ID pedido')) === id).pop(); const G = rows('COMPRAS_GESTION').filter(g => String(f(g, 'ID pedido')) === id);
+    const hizo = e => G.some(g => f(g, 'Estado') === e); const rec = /^Recibida/.test(f(c, 'Estado'));
     return `<div class="card it"><div class="row"><b class="sp">${esc(f(c, 'Pedido'))} · ${esc(f(c, 'Proveedor'))}</b><span class="tag ${/Confirmada/.test(f(c, 'Estado')) ? 'o' : 'w'}">${esc(f(c, 'Estado'))}</span></div>
       <p class="mu">${fD(f(c, 'Fecha'))}${f(c, 'Prevista') ? ' · llega ' + fD(f(c, 'Prevista')) : ''} · <b>${gs(f(c, 'Total'))}</b>${f(c, 'Origen') ? ' · ' + esc(f(c, 'Origen')) : ''}</p>
       <div style="font-size:13px;margin-top:6px">${ls.map(l => `${thumb(f(l, 'ID producto'))} ${fmt(f(l, 'Cantidad'))} ${esc(f(l, 'Unidad') || '')} × ${esc(f(l, 'Producto'))}${num(f(l, 'Recibida')) ? ` <span class="tag o">recibido ${fmt(f(l, 'Recibida'))}</span>` : ''}`).join('<br>')}</div>
       ${last && /^ERROR/.test(f(last, 'Odoo')) ? `<p class="mu" style="margin-top:6px"><span class="tag e">Odoo</span> ${esc(f(last, 'Odoo'))}</p>` : ''}
-      <div class="row" style="margin-top:8px"><button class="btn sm" data-rec="${esc(id)}">📦 Recibir</button><a class="btn g sm" href="${esc(f(c, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a>${comBtn('COMPRA', f(c, 'Pedido'), f(c, 'Proveedor'))}</div></div>`;
+      ${G.length ? `<div class="coms" style="margin-top:8px">${G.map(g => `<div>${{ 'Pago solicitado': '🙋', 'Pagado': '💸', 'Factura lista': '🧾' }[f(g, 'Estado')] || '•'} <b>${esc(f(g, 'Estado'))}</b> <span class="mu">${esc(f(g, 'Por'))} · ${fD(f(g, 'Fecha'))}</span>${f(g, 'Comentario') ? '<br>' + esc(f(g, 'Comentario')) : ''}</div>`).join('')}</div>` : ''}
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">${rec ? '' : `<button class="btn sm" data-rec="${esc(id)}">📦 Recibir</button>`}${!hizo('Pagado') && !rec ? `<button class="btn s sm" data-pag="${esc(id)}">🙋 ${hizo('Pago solicitado') ? 'Volver a pedir pago' : 'Pedir pago a Dany'}</button>` : ''}${S.yo.admin && !hizo('Pagado') ? `<button class="btn s sm" data-pgd="${esc(id)}">💸 Marcar pagado</button>` : ''}<button class="btn s sm" data-fpr="${esc(id)}">🧾 ${hizo('Factura lista') ? 'Subir otra foto' : 'Subir factura'}</button><a class="btn g sm" href="${esc(f(c, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a>${comBtn('COMPRA', f(c, 'Pedido'), f(c, 'Proveedor'))}</div></div>`;
   }).join('') || '<div class="card"><p>✅ No hay órdenes de compra abiertas.</p></div>')
     + (recs.length ? fold('inv_rec', `Últimas recepciones (${recs.length})`, `<div class="list">${recs.map(r => `<div><div class="row"><b class="sp">${esc(f(r, 'Pedido'))} · ${esc(f(r, 'Proveedor'))}</b><span class="mu">${fD(f(r, 'Fecha'))} ${esc(String(f(r, 'Hora')).slice(0, 5))}</span></div><span class="mu">${esc(f(r, 'Detalle'))} → ${esc(f(r, 'Hacia'))} · ${esc(f(r, 'Recibido por'))} · Odoo: ${esc(f(r, 'Odoo'))}</span></div>`).join('')}</div>`, '', true) : '');
 };
+// achica la foto antes de subirla
+function leerArchivo(file) {
+  return new Promise((ok, no) => {
+    const rd = new FileReader(); rd.onerror = () => no(new Error('No se pudo leer el archivo'));
+    rd.onload = () => {
+      if (file.type === 'application/pdf') return ok({ mime: file.type, b64: String(rd.result).split(',')[1] });
+      const im = new Image(); im.onerror = () => no(new Error('Ese archivo no es una foto ni un PDF'));
+      im.onload = () => { const k = Math.min(1, 1800 / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); ok({ mime: 'image/jpeg', b64: c.toDataURL('image/jpeg', .82).split(',')[1] }); };
+      im.src = rd.result;
+    };
+    rd.readAsDataURL(file);
+  });
+}
 function wireCompras() {
+  const oc = id => rows('COMPRAS').find(x => String(f(x, 'ID')) === id); const lim = num(f(rows('CONFIG').find(r => f(r, 'Clave') === 'compra_comparar_desde') || {}, 'Valor')) || 500000;
+  const enviar = async (b, a, body, ok) => { b.disabled = true; try { await api(a, body); closeModal(); toast(ok); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; } };
+  document.querySelectorAll('[data-pag]').forEach(b => b.onclick = () => { const c = oc(b.dataset.pag); const comp = num(f(c, 'Total')) >= lim;
+    modal(`<h3>Pedir pago · ${esc(f(c, 'Pedido'))}</h3><p>${esc(f(c, 'Proveedor'))} · <b>${gs(f(c, 'Total'))}</b></p><p class="mu" style="margin-top:6px">Si cambió el proveedor o el precio, primero hay que corregir la orden en Odoo.</p>
+      <label>Otra cotización: proveedor y precio${comp ? ' (obligatorio desde ' + gs(lim) + ')' : ' (opcional)'}</label><input id="pg_o" placeholder="Ej.: Electropar, Gs 520.000">
+      <label>Forma de pago, plazo y por qué este proveedor</label><textarea id="pg_c" rows="3"></textarea><br><button class="btn" id="pg_b" style="width:100%">Enviar pedido de pago</button>`, () => { $('#pg_b').onclick = () => { if (comp && !$('#pg_o').value.trim()) return toast('Cargá la otra cotización'); enviar($('#pg_b'), 'compraEstado', { po: b.dataset.pag, estado: 'Pago solicitado', otra: $('#pg_o').value, com: $('#pg_c').value }, 'Pago solicitado a Dany'); }; }); });
+  document.querySelectorAll('[data-pgd]').forEach(b => b.onclick = () => { const c = oc(b.dataset.pgd);
+    modal(`<h3>Marcar pagado · ${esc(f(c, 'Pedido'))}</h3><p>${esc(f(c, 'Proveedor'))} · <b>${gs(f(c, 'Total'))}</b></p><label>N° de comprobante o comentario</label><input id="pd_c"><br><br><button class="btn" id="pd_b" style="width:100%">Confirmar</button>`, () => { $('#pd_b').onclick = () => enviar($('#pd_b'), 'compraEstado', { po: b.dataset.pgd, estado: 'Pagado', com: $('#pd_c').value }, 'Compra marcada como pagada'); }); });
+  document.querySelectorAll('[data-fpr]').forEach(b => b.onclick = () => { const c = oc(b.dataset.fpr);
+    modal(`<h3>Factura del proveedor · ${esc(f(c, 'Pedido'))}</h3><p class="mu">${esc(f(c, 'Proveedor'))}. Queda adjunta en la orden de compra de Odoo y a Miguel le aparece la tarea de cargarla.</p><label>Foto o PDF</label><input id="fp_f" type="file" accept="image/*,application/pdf"><label>Comentario</label><input id="fp_c"><br><br><button class="btn" id="fp_b" style="width:100%">Subir</button>`, () => { $('#fp_b').onclick = async () => { const a = $('#fp_f').files[0]; if (!a) return toast('Elegí la foto o el PDF'); if (a.type === 'application/pdf' && a.size > 6e6) return toast('El PDF pesa más de 6 MB'); $('#fp_b').disabled = true; try { const x = await leerArchivo(a); await enviar($('#fp_b'), 'compraFactura', { po: b.dataset.fpr, ...x, com: $('#fp_c').value }, 'Factura subida a Odoo'); } catch (e) { toast(e.message); $('#fp_b').disabled = false; } }; }); });
+
   document.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => {
     const c = rows('COMPRAS').find(x => String(f(x, 'ID')) === b.dataset.rec); if (!c) return;
     const ls = rows('COMPRAS_LINEAS').filter(l => String(f(l, 'ID pedido')) === b.dataset.rec);
@@ -477,17 +511,38 @@ INV.mov = () => {
   <label>Referencia (factura, entrega, pedido)</label><input id="mr"><label>Comentario</label><textarea id="mo"></textarea>
   <p class="mu">Entrada: usa "Hacia". Salida: usa "Desde". Ajuste: cantidad negativa resta.</p><br><button class="btn" id="mb">Guardar</button></div>`;
 };
+// Conteo: uno cuenta a ciegas y lo envía; Miguel (o el admin) compara, recuenta y valida
+const validaConteo = () => { const c = rows('CONFIG').find(r => f(r, 'Clave') === 'valida_conteo'); return (c && f(c, 'Valor')) || 'Miguel'; };
+const puedeValidar = b => S.yo.admin || (S.yo.u === validaConteo() && f(b, 'Contado por') !== S.yo.u);
+const conteosPend = () => rows('CONTEOS_BORRADOR').filter(b => f(b, 'Estado') === 'Por validar');
 INV.conteo = () => {
-  const loc = S.sub.cloc || 'Depósito';
+  const val = S.sub.cval && conteosPend().find(b => f(b, 'ID') === S.sub.cval);
+  if (val && puedeValidar(val)) return conteoValidacion(val);
+  const loc = S.sub.cloc || 'Taller'; const PB = conteosPend();
   const P = Object.values(stock()).filter(p => p.usar === 'SI');
-  return `<div class="card"><h3>Conteo de ${esc(loc)}</h3><label>Ubicación</label><select id="cl">${['Oficina', 'Depósito', 'Taller'].map(l => `<option ${l === loc ? 'selected' : ''}>${l}</option>`).join('')}</select>
-  <label>Fecha</label><input id="cf" type="date" value="${hoy()}">
-  <p class="mu">Si la cantidad contada no coincide con la calculada, explicá la diferencia en el comentario. Dejá vacío lo que no está en esta ubicación.</p></div>
-  ${porGrupo(P).map(([k, t, L]) => fold('cnt_' + k, esc(t), `<div class="tw"><table><tr><th>Producto</th><th class="n">Calc.</th><th class="n">Contado</th></tr>
-  ${L.map(p => { const sinUb = p.base['Por asignar'] !== undefined; const calc = sinUb ? '' : (p.loc[loc] || 0); return `<tr data-k="${esc(p.k)}" data-c="${calc}"><td><span class="pr">${thumb(p.id, 's')}<span>${esc(p.nombre)}${k === 'tal' ? ' ⚙️' : ''}</span></span><input class="cc" placeholder="Comentario" style="margin-top:4px;display:none"></td><td class="n">${calc === '' ? '<span class="mu">1er conteo</span>' : fmt(calc)}</td><td class="n" style="width:90px"><input class="cq" type="number" inputmode="decimal"></td></tr>`; }).join('')}
+  return (PB.length ? `<div class="card"><h3>Conteos por validar</h3><div class="list">${PB.map(b => { let n = 0; try { n = JSON.parse(f(b, 'Items')).length; } catch (e) { } return `<div class="row"><span class="sp"><b>${esc(f(b, 'Ubicación'))}</b> · ${n} productos<br><span class="mu">Contó ${esc(f(b, 'Contado por'))} · ${fD(f(b, 'Fecha'))} ${esc(hm(f(b, 'Hora')))}</span></span>${puedeValidar(b) ? `<button class="btn sm" data-cval="${esc(f(b, 'ID'))}">Validar</button>` : `<span class="tag w">lo valida ${esc(validaConteo())}</span>`}</div>`; }).join('')}</div></div>` : '') +
+  `<div class="card"><h3>Conteo de ${esc(loc)}</h3><label>Ubicación</label><select id="cl">${['Taller', 'Oficina', 'Depósito'].map(l => `<option ${l === loc ? 'selected' : ''}>${l}</option>`).join('')}</select>
+  <p class="mu" style="margin-top:6px">Cargá lo que contaste y tocá Enviar. El stock cambia cuando ${esc(validaConteo())} lo valida. Si no hay nada de un producto que debería estar, poné 0. Dejá vacío lo que no va en esta ubicación.</p>
+  <p class="mu" style="margin-top:6px"><b>Antes de contar</b> tienen que estar cargadas las salidas, recepciones y producción de la semana. Después de contar no se mueve nada de ${esc(loc)}.</p></div>
+  ${porGrupo(P).map(([k, t, L]) => fold('cnt_' + k, esc(t), `<div class="tw"><table><tr><th>Producto</th><th class="n">Contado</th></tr>
+  ${L.map(p => `<tr data-k="${esc(p.k)}"><td><span class="pr">${thumb(p.id, 's')}<span>${esc(p.nombre)}${k === 'tal' ? ' ⚙️' : ''}<span class="mu"> ${esc(p.unidad || '')}</span></span></span></td><td class="n" style="width:110px"><input class="cq" type="number" inputmode="decimal" aria-label="Contado de ${esc(p.nombre)}" value="${esc((S.cnt && S.cnt[loc + p.k]) ?? '')}"></td></tr>`).join('')}
   </table></div>`, `<span class="mu">${L.length}</span>`)).join('')}
-  <div class="card"><button class="btn" id="cb" style="width:100%">Guardar conteo</button></div>`;
+  <div class="card"><button class="btn" id="cb" style="width:100%">Enviar conteo de ${esc(loc)}</button></div>`;
 };
+function conteoValidacion(b) {
+  const loc = f(b, 'Ubicación'); const P = stock({ f: String(f(b, 'Fecha')).slice(0, 10), h: hm(f(b, 'Hora')) }); let it = []; try { it = JSON.parse(f(b, 'Items')); } catch (e) { }
+  const F = it.map(x => { const k = keyOf(x.id, x.producto); const p = P[k]; const calc = !p || p.base['Por asignar'] !== undefined ? '' : (p.loc[loc] || 0); return { ...x, k, calc, dif: calc === '' ? null : Math.round((x.contada - calc) * 1000) / 1000 }; })
+    .sort((a, c) => (c.dif ? 1 : 0) - (a.dif ? 1 : 0) || a.producto.localeCompare(c.producto));
+  const cont = new Set(F.map(x => x.k)); const falt = Object.values(P).filter(p => p.usar === 'SI' && !cont.has(p.k) && (p.loc[loc] || 0) !== 0 && p.base['Por asignar'] === undefined);
+  const nd = F.filter(x => x.dif).length;
+  return `<button class="btn g sm" id="cvb">← Volver</button><br><br><div class="card"><h3>Validar conteo de ${esc(loc)}</h3><p class="mu">Contó ${esc(f(b, 'Contado por'))} · ${fD(f(b, 'Fecha'))} ${esc(hm(f(b, 'Hora')))} · ${F.length} productos · <b>${nd} con diferencia</b></p>
+    <p class="mu" style="margin-top:6px">Recontá con ${esc(f(b, 'Contado por'))} lo que no coincide y cinco productos al azar. Corregí la cantidad si hace falta y elegí el motivo.</p></div>
+  <div class="card"><div class="tw"><table><tr><th>Producto</th><th class="n">Calc.</th><th class="n">Contado</th></tr>${F.map(x => `<tr data-v="${esc(x.k)}" data-id="${esc(x.id)}" data-n="${esc(x.producto)}" data-c="${x.calc}"><td>${esc(x.producto)} <span class="tag e vd" style="${x.dif ? '' : 'display:none'}">${x.dif > 0 ? '+' : ''}${x.dif ? fmt(x.dif) : ''}</span>
+    <div class="vm" style="${x.dif ? '' : 'display:none'}"><select class="vs" style="margin-top:4px"><option value="">Motivo…</option>${['Salida sin registrar', 'Ingreso sin registrar', 'Producción sin cargar', 'Rotura', 'Error de conteo anterior', 'Otro'].map(m => `<option>${m}</option>`).join('')}</select><input class="vc" placeholder="Detalle (opcional)" style="margin-top:4px"></div></td>
+    <td class="n">${x.calc === '' ? '<span class="mu">1er conteo</span>' : fmt(x.calc)}</td><td class="n" style="width:100px"><input class="vq" type="number" inputmode="decimal" value="${x.contada}"></td></tr>`).join('')}</table></div></div>
+  ${falt.length ? `<div class="card"><h3>No se contaron</h3><p class="mu">La app calcula que hay stock en ${esc(loc)}, pero no vinieron en el conteo. Quedan como están.</p><div class="list">${falt.map(p => `<div class="row"><span class="sp">${esc(p.nombre)}</span><b>${fmt(p.loc[loc])}</b></div>`).join('')}</div></div>` : ''}
+  <div class="card"><button class="btn" id="cvs" style="width:100%">✅ Validar y cargar al stock</button><button class="btn g" id="cvx" style="width:100%;margin-top:8px">Descartar este conteo</button></div>`;
+}
 INV.hist = () => {
   const M = rows('MOVIMIENTOS').slice(-150).reverse();
   return `<div class="card"><h3>Últimos movimientos</h3><div class="tw"><table><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th class="n">Cant.</th><th>De → A</th><th>Usuario</th></tr>
@@ -511,22 +566,32 @@ W.inv = () => { wireComs(); wireCompras();
     mb.disabled = true;
     try { await api('mov', { items: [it] }); toast('Movimiento guardado'); await refresh(true); } catch (e) { toast(e.message); mb.disabled = false; }
   };
+  document.querySelectorAll('[data-cval]').forEach(b => b.onclick = () => { S.sub.cval = b.dataset.cval; render(); window.scrollTo(0, 0); });
   const cl = $('#cl'); if (cl) {
+    S.cnt = S.cnt || {};
     cl.onchange = () => { S.sub.cloc = cl.value; render(); };
-    document.querySelectorAll('tr[data-k]').forEach(tr => {
-      const qi = tr.querySelector('.cq'), ci = tr.querySelector('.cc');
-      qi.oninput = () => { const c = tr.dataset.c; ci.style.display = (qi.value !== '' && c !== '' && num(qi.value) !== num(c)) ? 'block' : 'none'; };
-    });
+    document.querySelectorAll('tr[data-k]').forEach(tr => { const q = tr.querySelector('.cq'); q.oninput = () => { S.cnt[cl.value + tr.dataset.k] = q.value; }; });
     $('#cb').onclick = async () => {
-      const items = [];
-      document.querySelectorAll('tr[data-k]').forEach(tr => {
-        const qi = tr.querySelector('.cq'); if (qi.value === '') return;
-        const p = P[tr.dataset.k]; items.push({ id: p.id, producto: p.nombre, contada: qi.value, calc: tr.dataset.c, com: tr.querySelector('.cc').value });
-      });
+      const items = []; document.querySelectorAll('tr[data-k]').forEach(tr => { const v = tr.querySelector('.cq').value; if (v !== '') { const p = P[tr.dataset.k]; items.push({ id: p.id, producto: p.nombre, contada: v }); } });
       if (!items.length) return toast('No cargaste ninguna cantidad');
-      $('#cb').disabled = true;
-      try { await api('conteo', { ubicacion: $('#cl').value, fecha: $('#cf').value, items }); toast('Conteo guardado (' + items.length + ')'); await refresh(true); } catch (e) { toast(e.message); $('#cb').disabled = false; }
+      const loc = cl.value; $('#cb').disabled = true;
+      try { await api('conteoEnviar', { ubicacion: loc, items }); Object.keys(S.cnt).forEach(k => { if (k.startsWith(loc)) delete S.cnt[k]; }); toast('Conteo enviado (' + items.length + '). Falta que lo valide ' + validaConteo()); await refresh(true); } catch (e) { toast(e.message); if ($('#cb')) $('#cb').disabled = false; }
     };
+  }
+  if ($('#cvs')) {
+    const id = S.sub.cval; $('#cvb').onclick = () => { S.sub.cval = null; render(); };
+    document.querySelectorAll('tr[data-v]').forEach(tr => tr.querySelector('.vq').oninput = () => {
+      const c = tr.dataset.c; const d = c === '' ? 0 : Math.round((num(tr.querySelector('.vq').value) - num(c)) * 1000) / 1000;
+      tr.querySelector('.vd').style.display = tr.querySelector('.vm').style.display = d ? '' : 'none'; tr.querySelector('.vd').textContent = (d > 0 ? '+' : '') + fmt(d);
+    });
+    const env = async (body, ok) => { $('#cvs').disabled = $('#cvx').disabled = true; try { await api('conteoValidar', { id, ...body }); S.sub.cval = null; toast(ok); await refresh(true); } catch (e) { toast(e.message); if ($('#cvs')) $('#cvs').disabled = $('#cvx').disabled = false; } };
+    $('#cvs').onclick = () => {
+      let falta = ''; const items = [...document.querySelectorAll('tr[data-v]')].map(tr => { const v = tr.querySelector('.vq').value, c = tr.dataset.c; const m = tr.querySelector('.vs').value, t = tr.querySelector('.vc').value.trim();
+        if (v === '') falta = falta || 'Falta la cantidad de ' + tr.dataset.n; const d = c !== '' && Math.abs(num(v) - num(c)) > 1e-3; if (d && (!m || (m === 'Otro' && !t))) falta = falta || 'Falta el motivo en ' + tr.dataset.n;
+        return { id: tr.dataset.id, producto: tr.dataset.n, contada: v, calc: c, com: d ? [m, t].filter(Boolean).join(': ') : '' }; });
+      if (falta) return toast(falta); env({ items }, 'Conteo validado y cargado');
+    };
+    $('#cvx').onclick = () => { if (confirm('¿Descartar este conteo? Hay que contar de nuevo.')) env({ descartar: true }, 'Conteo descartado'); };
   }
 };
 
@@ -560,11 +625,11 @@ TAL.reg = () => {
   const ofs = rows('TALLER_OF').filter(o => f(o, 'Estado') === 'Abierta');
   const users = rows('USUARIOS').map(u => f(u, 'Usuario'));
   const reg = rows('TALLER_REGISTROS').slice(-15).reverse();
-  return `<div class="card"><h3>Registrar trabajo hecho</h3>
+  return `<div class="card"><h3>Registrar trabajo hecho</h3><p class="mu">Julio informa qué hizo al final del día y Miguel lo carga acá.</p>
   <label>Etapa</label><select id="te">${etapas.map(x => `<option ${x === e ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
   <label>Producto</label><select id="tp">${prods.map(x => `<option ${x === p ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
   <div class="g2"><div><label>Cantidad hecha</label><input id="tc" type="number" inputmode="numeric" value="${esc(S.sub.tq || '')}"></div><div><label>Fecha</label><input id="tf" type="date" value="${hoy()}"></div></div>
-  <label>Responsable (a quién se le paga)</label><select id="tr">${users.map(u => `<option ${u === (S.sub.tr || S.yo.u) ? 'selected' : ''}>${esc(u)}</option>`).join('')}<option value="__otro">Otro…</option></select>
+  <label>Responsable (a quién se le paga)</label><select id="tr">${users.map(u => `<option ${u === (S.sub.tr || 'Julio') ? 'selected' : ''}>${esc(u)}</option>`).join('')}<option value="__otro">Otro…</option></select>
   <input id="tro" placeholder="Nombre" style="display:none;margin-top:6px">
   <label>Orden de fabricación (opcional)</label><select id="to"><option value="">—</option>${ofs.map(o => `<option value="${esc(f(o, 'OF'))}">${esc(f(o, 'OF'))} · ${esc(f(o, 'Producto'))}</option>`).join('')}</select>
   <label>Comentario</label><input id="tm">
@@ -587,7 +652,7 @@ TAL.of = () => {
   return `<div class="card"><h3>Nueva orden de fabricación</h3><label>Producto</label><select id="op">${finales.map(x => `<option>${esc(x)}</option>`).join('')}</select>
   <div class="g2"><div><label>Cantidad</label><input id="oq" type="number" inputmode="numeric"></div><div><label>Responsable</label><select id="or">${rows('USUARIOS').map(u => `<option>${esc(f(u, 'Usuario'))}</option>`).join('')}</select></div></div>
   <label>Comentario</label><input id="oc"><br><br><button class="btn" id="ob">Crear orden</button></div>
-  <div class="card"><h3>Órdenes</h3><div class="list">${O.map(o => { const p = num(f(o, 'Cantidad planificada')), h = num(f(o, 'Cantidad hecha')); return `<div><div class="row"><b class="sp">${esc(f(o, 'OF'))} · ${esc(f(o, 'Producto'))}</b><span class="tag ${f(o, 'Estado') === 'Terminada' ? 'o' : ''}">${esc(f(o, 'Estado'))}</span></div><div class="bar" style="margin:6px 0"><i style="width:${p ? Math.min(100, h / p * 100) : 0}%"></i></div><span class="mu">${fmt(h)} de ${fmt(p)} terminadas · ${esc(f(o, 'Responsable'))} · ${fD(f(o, 'Fecha'))}</span></div>`; }).join('') || '<p class="mu">Sin órdenes</p>'}</div></div>`;
+  <div class="card"><h3>Órdenes</h3><div class="list">${O.map(o => { const p = num(f(o, 'Cantidad planificada')), h = num(f(o, 'Cantidad hecha')); return `<div><div class="row"><b class="sp">${esc(f(o, 'OF'))} · ${esc(f(o, 'Producto'))}</b><span class="tag ${f(o, 'Estado') === 'Terminada' ? 'o' : ''}">${esc(f(o, 'Estado'))}</span></div><div class="bar" style="margin:6px 0"><i style="width:${p ? Math.min(100, h / p * 100) : 0}%"></i></div><span class="mu">${fmt(h)} de ${fmt(p)} terminadas · ${esc(f(o, 'Responsable'))} · ${fD(f(o, 'Fecha'))}</span>${f(o, 'Estado') === 'Abierta' && p > h ? `<div style="margin-top:6px"><button class="btn s sm" data-kit="${esc(f(o, 'OF'))}">🔁 Pasar insumos al Taller</button></div>` : ''}</div>`; }).join('') || '<p class="mu">Sin órdenes</p>'}</div></div>`;
 };
 // ─── Banco: utilidades compartidas ───
 const normN = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -632,7 +697,30 @@ TAL.rec = () => {
       `<table>${L.map(r => { const n = f(r, 'Insumo'); const id = f(r, 'ID insumo') || idFoto(n); const tal = T.has(n); return `<tr><td><span class="pr">${thumb(id, 's')}<span>${esc(n)}${tal ? ' ⚙️' : ''}</span></span></td><td class="n">${fmt(f(r, 'Cantidad'))} ${esc(f(r, 'Unidad'))}</td></tr>`; }).join('')}</table>`, '', true);
   }).join('');
 };
+// Insumos que faltan en Taller para una orden: abre la receta por etapas y primero usa los semielaborados que ya hay
+function insumosOF(prod, cant) {
+  const { R } = recetas(); const P = stock(); const usado = {}; const need = {};
+  const enTaller = k => Math.max(0, (P[k]?.loc.Taller || 0) - (usado[k] || 0));
+  const abrir = (nombre, q) => R.filter(r => f(r, 'Producto final') === nombre && num(f(r, 'Cantidad')) > 0).forEach(r => {
+    const n = f(r, 'Insumo'), k = keyOf(f(r, 'ID insumo'), n); let c = num(f(r, 'Cantidad')) * q;
+    if (R.some(x => f(x, 'Producto final') === n)) { const u = Math.min(enTaller(k), c); usado[k] = (usado[k] || 0) + u; c -= u; if (c > 0) abrir(n, c); }
+    else need[k] = { k, n: P[k]?.nombre || n, u: f(r, 'Unidad'), c: (need[k]?.c || 0) + c };
+  });
+  abrir(prod, cant);
+  return Object.values(need).map(x => { const p = P[x.k] || { loc: {} }; const t = Math.max(0, p.loc.Taller || 0), d = Math.max(0, p.loc['Depósito'] || 0) + 0; const falta = Math.max(0, Math.round((x.c - t) * 1000) / 1000); return { ...x, id: p.id || '', t, d, falta, pasar: Math.min(falta, d) }; });
+}
 W.taller = () => {
+  document.querySelectorAll('[data-kit]').forEach(b => b.onclick = () => {
+    const o = rows('TALLER_OF').find(x => f(x, 'OF') === b.dataset.kit); const q = num(f(o, 'Cantidad planificada')) - num(f(o, 'Cantidad hecha')); const L = insumosOF(f(o, 'Producto'), q); const M = L.filter(x => x.falta > 0);
+    modal(`<h3>Insumos para ${fmt(q)} × ${esc(f(o, 'Producto'))}</h3><p class="mu">Pasan de Depósito a Taller. Ya está descontado lo que hay en el Taller.</p>
+      ${M.length ? `<div class="tw"><table><tr><th>Insumo</th><th class="n">Falta</th><th class="n">Depósito</th><th class="n">Pasar</th></tr>${M.map((x, i) => `<tr><td>${esc(x.n)} <span class="mu">${esc(x.u)}</span></td><td class="n">${fmt(x.falta)}</td><td class="n">${x.d < x.falta ? `<span class="tag e">${fmt(x.d)}</span>` : fmt(x.d)}</td><td class="n" style="width:90px"><input id="kt_${i}" type="number" inputmode="decimal" value="${x.pasar}"></td></tr>`).join('')}</table></div><br><button class="btn" id="kt_b" style="width:100%">Registrar traspaso</button>` : '<p style="margin-top:8px">✅ El Taller tiene todo lo necesario.</p>'}`, () => {
+      if ($('#kt_b')) $('#kt_b').onclick = async () => {
+        const items = M.map((x, i) => ({ id: x.id, producto: x.n, tipo: 'Traspaso', desde: 'Depósito', hacia: 'Taller', cant: num($('#kt_' + i).value), ref: b.dataset.kit, com: 'Insumos para ' + b.dataset.kit })).filter(x => x.cant > 0);
+        if (!items.length) return toast('No hay nada para pasar'); $('#kt_b').disabled = true;
+        try { await api('mov', { items }); closeModal(); toast('Traspaso registrado (' + items.length + ' insumos)'); await refresh(true); } catch (e) { toast(e.message); $('#kt_b').disabled = false; }
+      };
+    });
+  });
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { S.sub.tal = b.dataset.t; render(); });
   if ($('#te')) {
     $('#te').onchange = () => { S.sub.te = $('#te').value; S.sub.tp = ''; S.sub.tq = $('#tc').value; render(); };
@@ -715,14 +803,17 @@ function chDetalle(x) {
   ${x.rest !== null && x.estado === 'Activo' ? `<p style="margin-top:6px"><span class="tag ${x.rest < 0 ? 'e' : x.rest <= 5 ? 'w' : 'o'}">${x.rest < 0 ? '⚠ Plazo vencido hace ' + Math.abs(x.rest) + ' días' : x.rest === 0 ? '⚠ Vence hoy' : x.rest + ' días restantes'}</span></p>` : ''}
   <div class="bar" style="margin:10px 0 4px"><i style="width:${x.pct}%"></i></div><p class="mu">${x.ent} de ${x.ped} entregadas (${x.pct}%)</p></div>
   <div class="card"><h3>Por modelo</h3><table><tr><th>Modelo</th><th class="n">Pedidas</th><th class="n">Entreg.</th><th class="n">Faltan</th><th class="n">Devueltas</th></tr>${x.mod.map(m => `<tr><td>${esc(m.tipo)}</td><td class="n">${m.ped}</td><td class="n">${m.ent}</td><td class="n">${m.falt ? `<b>${m.falt}</b>` : '✓'}</td><td class="n">${m.dev || ''}</td></tr>`).join('')}</table></div>
-  ${x.estado === 'Activo' ? `<div class="card"><h3>Registrar tanda</h3><div class="g2"><div><label>Fecha</label><input id="tf" type="date" value="${hoy()}"></div><div><label>Modelo</label><select id="tt">${tipos.map(t => `<option>${esc(t)}</option>`).join('')}</select></div></div>
+  ${x.estado === 'Activo' ? `<div class="card"><h3>Orden de compra en Odoo</h3>${f(x.p, 'PO Odoo') ? `<p><span class="tag o">${esc(f(x.p, 'PO Odoo'))}</span> <span class="mu">Cada tanda valida también la recepción en Odoo.</span></p>` : '<p class="mu">Sin unir: las tandas suman stock en la app, pero Odoo no se entera.</p>'}
+    <label>N° de orden</label><input id="po_n" placeholder="PO00291" value="${esc(f(x.p, 'PO Odoo'))}">
+    ${(n => n ? `<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="po_p" style="width:auto"> <span>Validar también en Odoo las ${n} chapas ya recibidas</span></label>` : '')(x.tandas.filter(t => !f(t, 'Odoo')).reduce((s, t) => s + num(f(t, 'Suman al pedido')), 0))}<br><button class="btn s sm" id="po_b">Unir</button></div>
+  <div class="card"><h3>Registrar tanda</h3><div class="g2"><div><label>Fecha</label><input id="tf" type="date" value="${hoy()}"></div><div><label>Modelo</label><select id="tt">${tipos.map(t => `<option>${esc(t)}</option>`).join('')}</select></div></div>
   <div class="g2"><div><label>¿Quién trajo?</label><input id="tq" value="ANDIAMO"></div><div><label>¿Quién recibió?</label><input id="tr2" value="${esc(S.yo.u)}"></div></div>
   <div class="g2"><div><label>✅ Nuevas</label><input id="tn" type="number" inputmode="numeric"></div><div><label>❌ Defectuosas devueltas</label><input id="td" type="number" inputmode="numeric"></div>
   <div><label>♻️ Corregidas (pedidos ant.)</label><input id="tca" type="number" inputmode="numeric"></div><div><label>🔧 Corregidas (este pedido)</label><input id="tce" type="number" inputmode="numeric"></div></div>
   <label>Observaciones</label><textarea id="to"></textarea><p class="mu">Nuevas + corregidas suman al stock de chapas del Taller.</p><br><button class="btn" id="tbn">Confirmar tanda</button></div>` : ''}
   <div class="card"><h3>Tandas (${x.tandas.length})</h3><div class="list">${x.tandas.map((t, i) => `<div><div class="row"><b class="sp">#${i + 1} · ${fD(f(t, 'Fecha')) || 'sin fecha'} · ${esc(f(t, 'Tipo'))}</b>${f(t, 'Última edición') ? '<span class="tag w">editada</span>' : ''}<button class="btn g sm" data-ed="${esc(f(t, 'ID'))}">Editar</button></div>
   <span class="mu">🚚 ${esc(f(t, 'Quién trajo'))} · 👤 ${esc(f(t, 'Quién recibió'))} · ✓ ${fmt(f(t, 'Nuevas'))} nuevas${num(f(t, 'Corregidas este')) ? ' · 🔧 ' + fmt(f(t, 'Corregidas este')) : ''}${num(f(t, 'Corregidas pedidos')) ? ' · ♻️ ' + fmt(f(t, 'Corregidas pedidos')) : ''}${num(f(t, 'Defectuosas')) ? ' · ❌ ' + fmt(f(t, 'Defectuosas')) : ''}</span>
-  ${f(t, 'Observaciones') ? `<p class="mu">💬 ${esc(f(t, 'Observaciones'))}</p>` : ''}<p class="mu">✍️ ${esc(f(t, 'Registrado por'))}</p></div>`).join('') || '<p class="mu">No hay tandas registradas.</p>'}</div></div>
+  ${f(t, 'Observaciones') ? `<p class="mu">💬 ${esc(f(t, 'Observaciones'))}</p>` : ''}<p class="mu">✍️ ${esc(f(t, 'Registrado por'))}${f(t, 'Odoo') ? ` · <span class="tag ${/^ERROR/.test(f(t, 'Odoo')) ? 'e' : 'o'}">Odoo</span> ${esc(f(t, 'Odoo'))}` : ''}</p></div>`).join('') || '<p class="mu">No hay tandas registradas.</p>'}</div></div>
   <div class="row"><button class="btn s" id="chw">📤 Informe WhatsApp</button>${x.estado === 'Activo' ? '<button class="btn s" id="chc">✅ Completado</button>' : ''}${S.yo.admin ? '<button class="btn d" id="chx">Eliminar</button>' : ''}</div>`;
 }
 function chInforme(x) {
@@ -746,8 +837,9 @@ W.chapas = () => {
   $('#chb').onclick = () => { S.sub.ch = null; render(); };
   if ($('#tbn')) $('#tbn').onclick = async () => {
     $('#tbn').disabled = true;
-    try { await api('chTanda', { pedido: x.id, fecha: $('#tf').value, tipo: $('#tt').value, trajo: $('#tq').value, recibio: $('#tr2').value, n: $('#tn').value, d: $('#td').value, ca: $('#tca').value, ce: $('#tce').value, obs: $('#to').value }); toast('Tanda registrada'); await refresh(true); } catch (e) { toast(e.message); $('#tbn').disabled = false; }
+    try { const rt = await api('chTanda', { pedido: x.id, fecha: $('#tf').value, tipo: $('#tt').value, trajo: $('#tq').value, recibio: $('#tr2').value, n: $('#tn').value, d: $('#td').value, ca: $('#tca').value, ce: $('#tce').value, obs: $('#to').value }); toast('Tanda registrada' + (rt.odoo ? ' · Odoo: ' + rt.odoo : '')); await refresh(true); } catch (e) { toast(e.message); $('#tbn').disabled = false; }
   };
+  if ($('#po_b')) $('#po_b').onclick = async () => { const po = $('#po_n').value.trim(); if (!po) return toast('Cargá el N° de orden'); $('#po_b').disabled = true; try { const r = await api('chVincular', { id: x.id, po, previas: !!$('#po_p')?.checked }); toast('Unido a ' + r.po + (r.odoo ? ' · Odoo: ' + r.odoo : '')); await refresh(true); } catch (e) { toast(e.message); $('#po_b').disabled = false; } };
   $('#chw').onclick = () => modal(`<h3>Informe WhatsApp</h3><pre id="rep">${esc(chInforme(x))}</pre><br><button class="btn" id="cp" style="width:100%">📋 Copiar</button>`, () => { $('#cp').onclick = () => { navigator.clipboard?.writeText(chInforme(x)).then(() => toast('Copiado')).catch(() => toast('No se pudo copiar')); }; });
   if ($('#chc')) $('#chc').onclick = async () => { if (!confirm('¿Marcar "' + x.nombre + '" como completado?')) return; try { await api('chEstado', { id: x.id, estado: 'Completado' }); toast('Archivado'); S.sub.ch = null; await refresh(true); } catch (e) { toast(e.message); } };
   if ($('#chx')) $('#chx').onclick = async () => { if (!confirm('¿Eliminar "' + x.nombre + '"?')) return; try { await api('chEstado', { id: x.id, estado: 'Eliminado' }); S.sub.ch = null; await refresh(true); } catch (e) { toast(e.message); } };
@@ -933,33 +1025,44 @@ function despLbl(dp) {
 }
 const atrasado = dp => dp.d < hoy() || (dp.d === hoy() && ahoraHM() > (dp.n === 1 ? DESP.fin1 : DESP.fin2));
 function logistica() {
-  const sal = {}; rows('LOG_SALIDAS').forEach(r => sal[String(f(r, 'ID factura'))] = r);
+  const sal = {}, parc = {}, est = {};
+  rows('LOG_SALIDAS').forEach(r => { const k = String(f(r, 'ID factura')); if (/parcial/i.test(f(r, 'Tipo'))) (parc[k] = parc[k] || []).push(r); else sal[k] = r; });
+  rows('LOG_ESTADOS').forEach(r => est[String(f(r, 'ID factura'))] = r);
   const L = {}; rows('LOG_LINEAS').forEach(l => (L[String(f(l, 'ID factura'))] = L[String(f(l, 'ID factura'))] || []).push(l));
   const P = stock(); const disp = {}; Object.values(P).forEach(p => disp[p.k] = p.total);
   const X = rows('LOG_PEDIDOS').map(r => {
     const id = String(f(r, 'ID factura')); const fe = String(f(r, 'Fecha ingreso')).slice(0, 10); const ho = String(f(r, 'Hora ingreso')).slice(0, 5);
-    return { r, id, fe, ho, dp: despacho(fe, ho), sal: sal[id], lin: L[id] || [], items: [], falt: [] };
+    const e = est[id]; return { r, id, fe, ho, dp: despacho(fe, ho), sal: sal[id], parc: parc[id] || [], prep: e && /^Preparado/.test(f(e, 'Estado')) ? e : null, borr: f(r, 'Estado Odoo') === 'Borrador', lin: L[id] || [], items: [], falt: [] };
   }).sort((a, b) => (a.fe + a.ho).localeCompare(b.fe + b.ho));
   // el stock se reparte por orden de ingreso: el primero que entró es el primero que se atiende
-  X.forEach(p => p.lin.forEach(l => {
-    const q = num(f(l, 'Cantidad')); const k = keyOf(f(l, 'ID producto'), f(l, 'Producto')); const pr = P[k];
-    if (!pr || pr.usar === 'NO' || q <= 0) { p.items.push({ producto: f(l, 'Producto'), cant: q, ctrl: false, prod: f(l, 'ID producto') }); return; }
-    p.items.push({ id: pr.id || f(l, 'ID producto'), producto: pr.nombre, cant: q, ctrl: true, k, prod: f(l, 'ID producto') });
-    if (p.sal) return;
-    const av = disp[k] || 0; if (av < q) p.falt.push({ n: pr.nombre, f: q - Math.max(av, 0) }); disp[k] = av - q;
-  }));
+  X.forEach(p => {
+    const ent = {}; p.parc.forEach(r => { let d = {}; try { d = JSON.parse(f(r, 'Detalle') || '{}'); } catch (e) { } Object.keys(d).forEach(k => ent[k] = (ent[k] || 0) + num(d[k])); });
+    p.lin.forEach(l => {
+      const tot = num(f(l, 'Cantidad')); const prod = String(f(l, 'ID producto')); const ya = Math.min(ent[prod] || 0, Math.max(tot, 0)); if (ya) ent[prod] -= ya; const q = tot - ya; // q: lo que falta entregar
+      const k = keyOf(f(l, 'ID producto'), f(l, 'Producto')); const pr = P[k];
+      if (!pr || pr.usar === 'NO' || tot <= 0) { p.items.push({ producto: f(l, 'Producto'), cant: q, tot, ctrl: false, prod }); return; }
+      p.items.push({ id: pr.id || f(l, 'ID producto'), producto: pr.nombre, cant: q, tot, ctrl: true, k, prod });
+      if (p.sal || q <= 0) return;
+      const av = disp[k] || 0; if (av < q) p.falt.push({ n: pr.nombre, f: q - Math.max(av, 0) }); disp[k] = av - q;
+    });
+    p.paso = p.sal ? 'Entregado' : p.prep ? 'Preparado' : p.falt.length ? 'Falta stock' : p.borr ? 'Por revisar' : 'Por preparar';
+  });
   return X;
 }
+const PASO_C = { 'Por revisar': 'w', 'Por preparar': '', 'Falta stock': 'e', 'Preparado': 'o', 'Entregado': 'o' };
+function salHtml(s) { return `<p class="mu" style="margin-top:6px">🚚 ${esc(f(s, 'Tipo'))}${f(s, 'Desde') ? ' desde ' + esc(f(s, 'Desde')) : ''} · ${fD(f(s, 'Fecha'))} ${esc(String(f(s, 'Hora')).slice(0, 5))} · dio salida ${esc(f(s, 'Despachado por'))}${f(s, 'Entregado a') ? ' · entregado a <b>' + esc(f(s, 'Entregado a')) + '</b>' : ''}${f(s, 'Remisión') ? ' · remisión <b>' + esc(f(s, 'Remisión')) + '</b>' : ''}${f(s, 'Comentario') ? ' · ' + esc(f(s, 'Comentario')) : ''}${f(s, 'Odoo') ? `<br><span class="tag ${/^ERROR/.test(f(s, 'Odoo')) ? 'e' : 'o'}">Odoo</span> ${esc(f(s, 'Odoo'))}` : ''}</p>`; }
 function cardPedido(p) {
   const r = p.r; const nro = f(r, 'Factura') || 'Borrador'; const est = f(r, 'Estado Odoo'); const cli = f(r, 'Cliente');
   const st = p.sal ? '' : p.falt.length ? `<div class="sal" style="margin-top:6px"><span class="tag e">⚠️ FALTANTE</span> ${p.falt.map(x => `<b>${fmt(x.f)}</b> × ${esc(x.n)}`).join(' · ')}</div>`
     : p.items.some(i => i.ctrl) ? `<div style="margin-top:6px"><span class="tag o">✅ STOCK OK</span></div>` : `<div style="margin-top:6px"><span class="tag">Sin productos con control de stock</span></div>`;
-  const it = p.items.map(i => `${fmt(i.cant)} × ${esc(i.producto)}${i.ctrl ? '' : ' <span class="mu">(sin control)</span>'}`).join('<br>');
-  const sal = p.sal ? `<p class="mu" style="margin-top:6px">🚚 ${esc(f(p.sal, 'Tipo'))}${f(p.sal, 'Desde') ? ' desde ' + esc(f(p.sal, 'Desde')) : ''} · ${fD(f(p.sal, 'Fecha'))} ${esc(String(f(p.sal, 'Hora')).slice(0, 5))} · ${esc(f(p.sal, 'Despachado por'))}${f(p.sal, 'Comentario') ? ' · ' + esc(f(p.sal, 'Comentario')) : ''}${f(p.sal, 'Odoo') ? `<br><span class="tag ${/^ERROR/.test(f(p.sal, 'Odoo')) ? 'e' : 'o'}">Odoo</span> ${esc(f(p.sal, 'Odoo'))}` : ''}</p>` : '';
-  return `<div class="card it"><div class="row"><b class="sp">${esc(cli)}</b><span class="tag ${est === 'Borrador' ? 'w' : ''}">${esc(est)}</span></div>
-    <p class="mu">${esc(nro)}${f(r, 'Origen') ? ' · ' + esc(f(r, 'Origen')) : ''} · ${esc(f(r, 'Vendedor'))} · ingresó ${fD(p.fe)} ${esc(p.ho)} · <b>${gs(f(r, 'Total'))}</b></p>
-    <p style="font-size:13px;margin-top:6px">${it || '<span class="mu">Sin líneas</span>'}</p>${st}${sal}
-    <div class="row" style="margin-top:8px">${p.sal ? (S.yo.admin ? `<button class="btn g sm" data-undo="${esc(p.id)}">Deshacer salida</button>` : '') : `<button class="btn sm" data-sal="${esc(p.id)}">🚚 Registrar salida</button>`}<a class="btn g sm" href="${esc(f(r, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a>${comBtn('LOG', p.id, cli + ' · ' + nro)}</div></div>`;
+  const it = p.items.map(i => `${p.parc.length && i.tot > i.cant ? `<b>faltan ${fmt(i.cant)}</b> de ${fmt(i.tot)}` : fmt(i.tot)} × ${esc(i.producto)}${i.ctrl ? '' : ' <span class="mu">(sin control)</span>'}`).join('<br>');
+  const sal = p.parc.map(salHtml).join('') + (p.sal ? salHtml(p.sal) : '');
+  const sinFac = p.borr && (p.sal || p.parc.length) && !/^Sin salida/.test(p.sal ? f(p.sal, 'Tipo') : '') ? '<p style="margin-top:6px"><span class="tag e">Salió con remisión: falta validar la factura</span></p>' : '';
+  const prep = p.prep && !p.sal ? `<p class="mu" style="margin-top:6px">📦 ${esc(f(p.prep, 'Estado'))} por ${esc(f(p.prep, 'Por'))} · ${esc(String(f(p.prep, 'Fecha')).replace('T', ' ').slice(5, 16))}</p>` : '';
+  return `<div class="card it"><div class="row"><b class="sp">${esc(cli)}</b>${p.parc.length && !p.sal ? '<span class="tag w">parcial</span>' : ''}<span class="tag ${PASO_C[p.paso]}">${p.paso}</span></div>
+    <p class="mu">${esc(nro)}${nro !== est ? ' · ' + esc(est) : ''}${f(r, 'Origen') ? ' · ' + esc(f(r, 'Origen')) : ''} · ${esc(f(r, 'Vendedor'))} · ingresó ${fD(p.fe)} ${esc(p.ho)} · <b>${gs(f(r, 'Total'))}</b></p>
+    <p style="font-size:13px;margin-top:6px">${it || '<span class="mu">Sin líneas</span>'}</p>${st}${prep}${sal}${sinFac}
+    <div class="row" style="margin-top:8px;flex-wrap:wrap">${p.sal ? '' : (p.prep ? `<button class="btn g sm" data-pre="${esc(p.id)}|0">↩ Quitar preparado</button>` : p.borr ? `<button class="btn g sm" data-pre="${esc(p.id)}|2">📦 Preparado con remisión</button>` : `<button class="btn s sm" data-pre="${esc(p.id)}|1">📦 Preparado</button>`) + `<button class="btn sm" data-sal="${esc(p.id)}">🚚 Registrar salida</button>`}${S.yo.admin && (p.sal || p.parc.length) ? `<button class="btn g sm" data-undo="${esc(p.id)}">Deshacer salida</button>` : ''}<a class="btn g sm" href="${esc(f(r, 'Link Odoo'))}" target="odoo_window" rel="noopener">Abrir en Odoo</a>${comBtn('LOG', p.id, cli + ' · ' + nro)}</div></div>`;
 }
 V.ventas = () => {
   if (!(S.data?.LOG_PEDIDOS?.h || []).length) return `<div class="card"><p class="mu">Los pedidos llegan con la próxima sincronización de Odoo (cada 30 minutos).</p></div>`;
@@ -971,11 +1074,13 @@ V.ventas = () => {
     <p><b>2do despacho · 15:30 a 16:30</b>: sale todo el resto del día, lo que ingresó después de las 10:45 y hasta las <b>16:00</b>.</p>
     <p><b>Después de las 16:00</b>: el pedido pasa al 1er despacho del día hábil siguiente. Lo que entra el sábado o el domingo sale el lunes a las 11:00.</p>
     <p style="margin-top:8px"><b>Verificación de stock</b>: la app compara cada pedido con el stock de la app y muestra <span class="tag o">✅ STOCK OK</span> o <span class="tag e">⚠️ FALTANTE</span> con la cantidad que falta. El stock se reparte por orden de ingreso: el pedido que entró primero se atiende primero.</p>
-    <p style="margin-top:8px"><b>Salida</b>: al despachar, tocá <b>🚚 Registrar salida</b>. Se descuenta del stock de la app desde la ubicación que elijas (por defecto Depósito).</p></div>`, '', true);
+    <p style="margin-top:8px"><b>Pasos</b>: Miguel revisa el borrador, valida e imprime la factura, prepara el pedido y toca <b>📦 Preparado</b>. Otra persona controla contra la factura y toca <b>🚚 Registrar salida</b> al entregarlo, con el nombre de quien lo lleva.</p>
+    <p style="margin-top:8px"><b>Nada sale sin factura validada o nota de remisión.</b> Un pedido parcial sale con nota de remisión: el resto queda pendiente.</p>
+    <p style="margin-top:8px"><b>Salida</b>: descuenta el stock desde la ubicación que elijas (por defecto Depósito) y valida la entrega en Odoo.</p></div>`, '', true);
   const tabs = `<div class="tabs"><button data-lg="pend" class="${t === 'pend' ? 'on' : ''}">Por despachar (${pend.length})</button><button data-lg="done" class="${t === 'done' ? 'on' : ''}">Despachados (${done.length})</button></div>`;
   if (t === 'done') return cardResumen('ventas') + regla + tabs + (done.length ? done.slice(0, 100).map(cardPedido).join('') : '<div class="card"><p class="mu">Todavía no hay salidas registradas.</p></div>');
   const G = {}; pend.forEach(p => { const k = p.dp.d + '|' + p.dp.n; (G[k] = G[k] || []).push(p); });
-  const res = `<div class="card"><div class="row"><b class="sp">${pend.length} pedido${pend.length === 1 ? '' : 's'} por despachar</b>${nf ? `<span class="tag e">${nf} con faltante</span>` : pend.length ? '<span class="tag o">Todo con stock</span>' : ''}</div><p class="mu">Ahora: ${ahoraHM()} · próximo corte ${ahoraHM() <= DESP.corte1 ? DESP.corte1 + ' (1er despacho 11:00)' : ahoraHM() < DESP.corte2 ? DESP.corte2 + ' (2do despacho 15:30 a 16:30)' : 'mañana 10:45'}</p></div>`;
+  const res = `<div class="card"><div class="row"><b class="sp">${pend.length} pedido${pend.length === 1 ? '' : 's'} por despachar</b>${nf ? `<span class="tag e">${nf} con faltante</span>` : pend.length ? '<span class="tag o">Todo con stock</span>' : ''}<button class="btn s sm" id="lg_s">🔄 Traer de Odoo</button></div><p style="margin:6px 0;display:flex;gap:6px;flex-wrap:wrap">${Object.keys(PASO_C).map(k => [k, pend.filter(p => p.paso === k).length]).filter(x => x[1]).map(([k, n]) => `<span class="tag ${PASO_C[k]}">${k}: ${n}</span>`).join('')}</p><p class="mu">Ahora: ${ahoraHM()} · próximo corte ${ahoraHM() <= DESP.corte1 ? DESP.corte1 + ' (1er despacho 11:00)' : ahoraHM() < DESP.corte2 ? DESP.corte2 + ' (2do despacho 15:30 a 16:30)' : 'mañana 10:45'}</p></div>`;
   const grupos = Object.keys(G).sort().map(k => { const L = G[k]; const dp = L[0].dp; const at = atrasado(dp);
     return `<h3 style="margin-top:14px">${at ? '🔴 ' : '🕒 '}${esc(despLbl(dp))}${at ? ' <span class="tag e">atrasado</span>' : ''} <span class="mu">(${L.length})</span></h3>` + L.map(cardPedido).join(''); }).join('');
   return cardResumen('ventas') + regla + tabs + res + (grupos || '<div class="card"><p class="mu">No hay pedidos por despachar.</p></div>');
@@ -983,23 +1088,36 @@ V.ventas = () => {
 W.ventas = () => {
   document.querySelectorAll('[data-lg]').forEach(b => b.onclick = () => { S.sub.log = b.dataset.lg; render(); });
   wireComs();
+  if ($('#lg_s')) $('#lg_s').onclick = async () => { const b = $('#lg_s'); b.disabled = true; b.textContent = 'Trayendo…'; try { await api('syncPedidos'); toast('Pedidos actualizados'); await refresh(true); } catch (e) { toast(e.message); if ($('#lg_s')) { $('#lg_s').disabled = false; $('#lg_s').textContent = '🔄 Traer de Odoo'; } } };
+  document.querySelectorAll('[data-pre]').forEach(b => b.onclick = async () => { const [id, m] = b.dataset.pre.split('|'); if (m === '2' && !confirm('La factura está en borrador. ¿Este pedido sale con nota de remisión?')) return; b.disabled = true; try { await api('pedidoEstado', { factura: id, preparado: m !== '0', remision: m === '2' }); toast(m === '0' ? 'Marca quitada' : 'Pedido preparado'); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; } });
   document.querySelectorAll('[data-sal]').forEach(b => b.onclick = () => {
     const p = logistica().find(x => x.id === b.dataset.sal); if (!p) return;
-    const ctrl = p.items.filter(i => i.ctrl);
+    const ctrl = p.items.filter(i => i.ctrl && i.cant > 0);
+    if (!S.yo.admin && p.prep && f(p.prep, 'Por') === S.yo.u) return toast('Vos preparaste este pedido: la salida la tiene que dar otra persona');
     modal(`<h3>Salida · ${esc(f(p.r, 'Cliente'))}</h3><p class="mu">${esc(f(p.r, 'Factura') || 'Borrador')} · ${esc(despLbl(p.dp))}</p>
       ${p.falt.length ? `<p style="margin-top:6px"><span class="tag e">⚠️ FALTANTE</span> ${p.falt.map(x => `${fmt(x.f)} × ${esc(x.n)}`).join(' · ')}</p>` : ''}
       <label>Sale desde</label><select id="sl_d">${['Depósito', 'Oficina', 'Taller'].map(l => `<option>${l}</option>`).join('')}</select>
-      ${ctrl.map((i, n) => `<label>${esc(i.producto)}</label><input id="sl_q${n}" type="number" inputmode="decimal" value="${i.cant}">`).join('')}
+      ${ctrl.map((i, n) => `<label>${esc(i.producto)} <span class="mu">(faltan entregar ${fmt(i.cant)})</span></label><input id="sl_q${n}" class="slq" type="number" inputmode="decimal" min="0" max="${i.cant}" value="${i.cant}">`).join('')}
       ${p.items.filter(i => !i.ctrl).length ? `<p class="mu" style="margin-top:6px">Sin control de stock: ${p.items.filter(i => !i.ctrl).map(i => esc(i.producto)).join(', ')}</p>` : ''}
       <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="sl_s" style="width:auto" ${ctrl.length ? '' : 'checked'}> <span>Sin salida de mercadería (servicio, ya entregado o retira otro día)</span></label>
+      <div id="sl_x"><label>Entregado a (quien lo lleva)</label><input id="sl_e" list="sl_l" placeholder="Ej.: Manuel, Bolt, cliente"><datalist id="sl_l">${rows('USUARIOS').map(u => `<option value="${esc(f(u, 'Usuario'))}">`).join('')}<option value="Bolt"><option value="Cliente"></datalist>
+      <label>N° de nota de remisión <span id="sl_rq" class="mu"></span></label><input id="sl_r" placeholder="001-001-0000000"></div>
       <label>Comentario</label><textarea id="sl_c" rows="2" placeholder="Ej.: retiró el cliente, delivery Bolt, faltó 1 tubo…"></textarea>
       <br><button class="btn" id="sl_b" style="width:100%">Confirmar salida</button>`, () => {
+      const parcial = () => ctrl.some((i, n) => num($('#sl_q' + n).value) < i.cant);
+      const ver = () => { $('#sl_x').style.display = $('#sl_s').checked ? 'none' : ''; $('#sl_rq').innerHTML = p.borr ? '<span class="tag e">obligatorio: factura en borrador</span>' : parcial() ? '<span class="tag e">obligatorio: entrega parcial</span>' : '(si corresponde)'; };
+      document.querySelectorAll('.slq').forEach(q => q.oninput = ver); $('#sl_s').onchange = ver; ver();
       $('#sl_b').onclick = async () => {
         const sin = $('#sl_s').checked;
+        if (!sin) {
+          if (ctrl.some((i, n) => num($('#sl_q' + n).value) > i.cant)) return toast('Hay una cantidad mayor a lo que falta entregar');
+          if (!$('#sl_e').value.trim()) return toast('Cargá a quién se entrega');
+          if ((p.borr || parcial()) && !$('#sl_r').value.trim()) return toast('Falta el N° de nota de remisión');
+        }
         const items = sin ? [] : ctrl.map((i, n) => ({ id: i.id, producto: i.producto, cant: num($('#sl_q' + n).value) }));
-        const odoo = sin ? [] : p.items.map(i => ({ prod: i.prod, cant: i.ctrl ? num($('#sl_q' + ctrl.indexOf(i)).value) : i.cant }));
+        const odoo = sin ? [] : p.items.map(i => ({ prod: i.prod, cant: ctrl.includes(i) ? num($('#sl_q' + ctrl.indexOf(i)).value) : i.ctrl ? 0 : i.cant }));
         $('#sl_b').disabled = true;
-        try { const r = await api('salida', { factura: p.id, numero: f(p.r, 'Factura'), cliente: f(p.r, 'Cliente'), desde: $('#sl_d').value, items, odoo, sinSalida: sin, com: $('#sl_c').value.trim() }); closeModal(); toast(/^ERROR/.test(r.odoo || '') ? 'Salida registrada en la app. Odoo: ' + r.odoo : 'Salida registrada' + (r.odoo ? ' · Odoo: ' + r.odoo : '')); await refresh(true); }
+        try { const r = await api('salida', { factura: p.id, numero: f(p.r, 'Factura'), cliente: f(p.r, 'Cliente'), desde: $('#sl_d').value, items, odoo, sinSalida: sin, entregado: $('#sl_e').value.trim(), remision: $('#sl_r').value.trim(), com: $('#sl_c').value.trim() }); closeModal(); toast(/^ERROR/.test(r.odoo || '') ? 'Salida registrada en la app. Odoo: ' + r.odoo : 'Salida registrada' + (r.odoo ? ' · Odoo: ' + r.odoo : '')); await refresh(true); }
         catch (e) { toast(e.message); $('#sl_b').disabled = false; }
       };
     });
