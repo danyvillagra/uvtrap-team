@@ -74,6 +74,7 @@ function ci_(h, prefix) {
 function append_(name, rows) {
   if (!rows.length) return;
   const s = sh_(name);
+  const faltan = s.getLastRow() + rows.length - s.getMaxRows(); if (faltan > 0) s.insertRowsAfter(s.getMaxRows(), faltan + 200); // la hoja se quedó sin filas
   s.getRange(s.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
 }
 // arma una fila en el orden de los encabezados a partir de {prefijo: valor}
