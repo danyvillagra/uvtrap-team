@@ -181,14 +181,17 @@ function filtrar() {
 }
 
 async function refresh(silent) {
+  const tok = S.tok;
   try {
     const d = await api('data');
+    if (S.tok !== tok) return; // cambió de usuario mientras cargaba
     S.data = d; S.yo = d.yo; ls.set(LS.data, d); ls.set(LS.yo, d.yo); loadImgs();
     if (!silent) toast('Datos actualizados');
     render();
   } catch (e) { if (!silent) toast(e.message); }
 }
-function logout() { S.tok = null; S.yo = null; ls.del(LS.tok); ls.del(LS.yo); render(); }
+// al salir se borran los datos guardados: el próximo que entre en este celular no ve los del anterior
+function logout() { S.tok = null; S.yo = null; S.data = null; S.sub = {}; S.bq = {}; S.view = 'inicio'; ls.del(LS.tok); ls.del(LS.yo); ls.del(LS.data); render(); }
 
 // ─── Cálculo de stock ───
 // raw=true: sin unificar duplicados (solo para las filas de PRODUCTOS); el resto de movimientos y conteos se suman al producto original
@@ -332,7 +335,7 @@ V.inicio = () => {
     ['h2', 'ventas', 'Ventas y logística', '🚚', 'Pedidos por despachar', logPend.length ? String(logPend.length) : '✓', logPend.length ? (logPend.filter(p => p.falt.length).length ? logPend.filter(p => p.falt.length).length + ' con faltante de stock' : 'todos con stock') : 'Nada pendiente'],
     ['h3', 'inv', '', '📦', 'Inventario', falt.length ? String(falt.length) : '✓', falt.length ? 'productos bajo el mínimo' : 'Stock en orden'],
     ['h4', 'st', 'Servicio técnico', '🔧', 'Servicio técnico', rows('ST_ORDENES').length ? String(st.length) : '—', rows('ST_ORDENES').length ? 'órdenes abiertas' : 'Órdenes y técnicos']];
-  const MODS = [['inv', '📦', 'Inventario'], ['taller', '🛠️', 'Taller'], ['chapas', ICH, 'Chapas'], ...MAS.filter(m => !m[3] || S.yo.admin).filter(m => m[0] !== 'cuenta')];
+  const MODS = [['inv', '📦', 'Inventario'], ['taller', '🛠️', 'Taller'], ['chapas', ICH, 'Chapas'], ...MAS.filter(masVe).filter(m => m[0] !== 'cuenta')];
   return `${bannersGerente()}
   <div class="hero">${H.map(([c, v, t, ic, tt, nn, ss, sub]) => `<button class="${c}" data-hero="${v}|${esc(t)}|${sub || ''}"><span class="ic">${ic}</span><span class="tt">${tt}</span><span class="nn">${nn}</span><span class="ss">${ss}</span></button>`).join('')}</div>
   <div class="card"><h3>Todos los módulos</h3><div class="mods">${MODS.map(([k, i, l]) => `<button data-mod="${k}|${esc(l)}"><span>${i}</span>${esc(l)}</button>`).join('')}</div></div>
@@ -910,9 +913,10 @@ const corte = () => { const r = rows('CONFIG').find(c => f(c, 'Clave') === 'fech
 // ─── Más ───
 const MAS = [
   ['consulta', '🔎', 'Consulta de facturas'], ['agenda', '📅', 'Agenda'], ['facturas', '🧾', 'Facturas pendientes'], ['clientes', '👥', 'Guía de clientes'], ['proveedores', '🏭', 'Guía de proveedores'],
-  ['ventas', '🚚', 'Ventas y logística'], ['st', '🔧', 'Servicio técnico'], ['import', '🚢', 'Importaciones'], ['comisiones', '💰', 'Comisiones'],
+  ['ventas', '🚚', 'Ventas y logística'], ['st', '🔧', 'Servicio técnico'], ['import', '🚢', 'Importaciones'], ['comisiones', '💰', 'Comisiones'], ['pagos', '💵', 'Adelantos y pagos'],
   ['panel', '📊', 'Panel principal', 1], ['banco', '🏦', 'Ingresos Banco', 1], ['gastos', '💸', 'Gastos', 1], ['usuarios', '🔑', 'Usuarios y claves', 1], ['equipo', '📞', 'Equipo'], ['cuenta', '🙋', 'Mi cuenta']];
-V.mas = () => `<div class="card more">${MAS.filter(m => !m[3] || S.yo.admin).map(([k, i, l]) => `<a href="#" data-m="${k}"><span style="font-size:20px">${i}</span>${l}</a>`).join('')}</div>`;
+const masVe = m => (!m[3] || S.yo.admin) && (m[0] !== 'pagos' || rows('PERSONAL').length > 0);
+V.mas = () => `<div class="card more">${MAS.filter(masVe).map(([k, i, l]) => `<a href="#" data-m="${k}"><span style="font-size:20px">${i}</span>${l}</a>`).join('')}</div>`;
 W.mas = () => document.querySelectorAll('[data-m]').forEach(a => a.onclick = e => { e.preventDefault(); const m = MAS.find(x => x[0] === a.dataset.m); go(m[0], m[2]); });
 
 function tablaGen(tab, cols, vacio) {
@@ -1597,6 +1601,71 @@ V.gastos = () => {
   const G = rows('GASTOS').slice().reverse(); const cat = {}; G.forEach(g => { const c = f(g, 'Categoría') || 'Otros'; cat[c] = (cat[c] || 0) + num(f(g, 'Monto')); });
   return `<div class="card"><h3>Por categoría</h3><table>${Object.entries(cat).map(([c, v]) => `<tr><td>${esc(c)}</td><td class="n">${gs(v)}</td></tr>`).join('') || '<tr><td class="mu">Sin gastos</td></tr>'}</table></div>
   <div class="card"><h3>Detalle</h3><div class="list">${G.map(g => `<div><div class="row"><b class="sp">${esc(f(g, 'Concepto'))}</b><b>${gs(f(g, 'Monto'))}</b></div><span class="mu">${fD(f(g, 'Fecha'))} · ${esc(f(g, 'Categoría'))} · ${esc(f(g, 'Pagado a'))} · ${esc(f(g, 'Medio'))}</span></div>`).join('') || '<p class="mu">Sin gastos</p>'}</div></div>`;
+};
+// ─── Adelantos y pagos del personal: cada uno recibe del servidor solo lo suyo; el admin ve a todos ───
+const PG_TAG = { Adelanto: 'w', Salario: 'o', Aguinaldo: 'o', Extra: '' };
+const pgMes = k => CM_MES[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(0, 4);
+function pgModel() {
+  const PE = rows('PERSONAL').filter(p => f(p, 'Usuario')); if (!PE.length) return null;
+  const p = PE.find(x => f(x, 'Usuario') === S.sub.pgU) || PE.find(x => f(x, 'Usuario') === S.yo.u) || PE[0]; const U = f(p, 'Usuario');
+  const H = rows('PER_HABERES').filter(h => f(h, 'Usuario') === U).map(h => ({ id: f(h, 'ID'), mes: String(f(h, 'Mes')).slice(0, 7), tipo: f(h, 'Tipo'), con: f(h, 'Concepto'), monto: num(f(h, 'Monto')), nota: f(h, 'Comentario') }));
+  const G = rows('PER_PAGOS').filter(g => f(g, 'Usuario') === U).map(g => ({ id: f(g, 'ID'), fe: String(f(g, 'Fecha')).slice(0, 10), hora: String(f(g, 'Hora') || '').slice(0, 5), op: String(f(g, 'Operación') || ''), tipo: f(g, 'Tipo'), con: f(g, 'Concepto'), monto: num(f(g, 'Monto')), mes: String(f(g, 'Mes')).slice(0, 7), medio: f(g, 'Medio'), src: f(g, 'Origen'), exc: f(g, 'Excluida') === 'SI', nota: f(g, 'Comentario') }))
+    .sort((a, b) => (a.fe + a.hora).localeCompare(b.fe + b.hora));
+  const sum = L => L.reduce((s, x) => s + x.monto, 0);
+  const M = [...new Set(H.concat(G).map(x => x.mes))].sort().reverse().map(k => {
+    const h = H.filter(x => x.mes === k), g = G.filter(x => x.mes === k); const d = g.filter(x => x.tipo !== 'Extra'), e = g.filter(x => x.tipo === 'Extra');
+    const gana = sum(h), pagado = sum(d.filter(x => !x.exc)); return { k, h, d, e, gana, pagado, extra: sum(e.filter(x => !x.exc)), saldo: gana - pagado, sinSueldo: !h.length };
+  });
+  return { PE, U, nombre: f(p, 'Nombre') || U, sueldo: num(f(p, 'Sueldo mensual')), M, saldo: M.reduce((s, m) => s + m.saldo, 0) };
+}
+V.pagos = () => {
+  const md = pgModel(); if (!md) return '<div class="card"><p class="mu">No tenés pagos cargados. Cada persona ve solo los suyos.</p></div>';
+  const adm = S.yo.admin, m0 = md.M[0];
+  const pago = g => `<div style="${g.exc ? 'opacity:.55' : ''}"><div class="row"><span class="sp"><b>${fD(g.fe)}</b> ${cmPill(PG_TAG[g.tipo] || '', esc(g.tipo))}${g.exc ? ' ' + cmPill('e', 'no cuenta') : ''}</span><b>${g.tipo === 'Extra' ? '' : '− '}${gs(g.monto)}</b>${adm ? `<button class="btn g sm" data-pged="${esc(g.id)}" aria-label="Editar pago">✏️</button>` : ''}</div>
+    <span class="mu">${esc(g.con)}${g.medio ? ' · ' + esc(g.medio) : ''}${g.op ? ' · comp. ' + esc(g.op) : ''}${g.nota ? '<br>' + esc(g.nota) : ''}</span></div>`;
+  const mes = (m, i) => fold('pg_' + md.U + m.k, pgMes(m.k), `
+    <div class="list">${m.h.map(h => `<div><div class="row"><span class="sp">${esc(h.con)}</span><b>${gs(h.monto)}</b>${adm ? `<button class="btn g sm" data-pghb="${esc(h.id)}" aria-label="Borrar ${esc(h.con)}">🗑</button>` : ''}</div>${h.nota ? `<span class="mu">${esc(h.nota)}</span>` : ''}</div>`).join('') || '<div class="mu">El sueldo de este mes todavía no está cargado.</div>'}
+    ${m.d.map(pago).join('')}</div>
+    <table style="margin-top:8px"><tr><td>Total ganado</td><td class="n">${gs(m.gana)}</td></tr><tr><td>− Adelantos y pagos</td><td class="n">${gs(m.pagado)}</td></tr><tr><th>${m.saldo < 0 ? 'Pagado de más' : 'Falta pagar'}</th><th class="n">${gs(Math.abs(m.saldo))}</th></tr></table>
+    ${m.e.length ? `<h3 style="margin-top:14px">Otros pagos · ${gs(m.extra)}</h3><p class="mu">Empaques, viajes y reintegros. No se descuentan del sueldo.</p><div class="list">${m.e.map(pago).join('')}</div>` : ''}`,
+    m.sinSueldo ? cmPill('', 'sin sueldo cargado') : m.saldo > 0 ? cmPill('w', 'falta ' + gs(m.saldo)) : m.saldo < 0 ? cmPill('e', 'de más ' + gs(-m.saldo)) : cmPill('o', '✓ pagado'), i > 0);
+  const users = md.PE.map(p => f(p, 'Usuario'));
+  return `${adm && users.length > 1 ? `<div class="tabs">${users.map(u => `<button data-pgu="${esc(u)}" class="${u === md.U ? 'on' : ''}">${esc(u)}</button>`).join('')}</div>` : ''}
+  <div class="card"><h2 style="margin:0">${esc(md.nombre)}</h2><p class="mu">Sueldo mensual ${gs(md.sueldo)}</p></div>
+  <div class="g2" style="margin-bottom:12px"><div class="kpi ${md.saldo > 0 ? 'w' : md.saldo < 0 ? 'e' : 'o'}"><span class="mu">${md.saldo < 0 ? 'Pagado de más' : 'Falta pagar'}</span><b>${gs(Math.abs(md.saldo))}</b></div>
+  <div class="kpi"><span class="mu">Adelantos y pagos${m0 ? ' de ' + pgMes(m0.k).split(' ')[0].toLowerCase() : ''}</span><b>${gs(m0 ? m0.pagado : 0)}</b></div></div>
+  ${adm ? '<div class="row" style="margin-bottom:12px"><button class="btn s" id="pg_h">➕ Cargar sueldo</button><button class="btn s" id="pg_p">➕ Registrar pago</button></div>' : ''}
+  ${md.M.map(mes).join('') || '<div class="card"><p class="mu">Todavía no hay movimientos.</p></div>'}
+  <p class="mu" style="margin-bottom:12px">Las transferencias de Itaú entran solas.${adm ? ' Lo pagado en efectivo o con cheque se registra acá.' : ' Si algo no coincide, avisale a Dany.'}</p>`;
+};
+W.pagos = () => {
+  const md = pgModel(); if (!md) return;
+  document.querySelectorAll('[data-pgu]').forEach(b => b.onclick = () => { S.sub.pgU = b.dataset.pgu; render(); });
+  if (!S.yo.admin) return;
+  const op = (L, v) => L.map(x => `<option ${x === v ? 'selected' : ''}>${x}</option>`).join('');
+  const env = async (b, a, body, ok) => { b.disabled = true; try { await api(a, body); closeModal(); toast(ok); await refresh(true); } catch (e) { toast(e.message); b.disabled = false; } };
+  $('#pg_h').onclick = () => modal(`<h3>Cargar sueldo · ${esc(md.U)}</h3><div class="g2"><div><label>Mes</label><input id="ph_m" type="month" value="${hoy().slice(0, 7)}"></div><div><label>Tipo</label><select id="ph_t">${op(['Salario', 'Aguinaldo', 'Otro'], 'Salario')}</select></div></div>
+    <label>Monto</label><input id="ph_g" type="number" inputmode="numeric" value="${md.sueldo || ''}"><label>Concepto</label><input id="ph_c" placeholder="Ej.: Salario de enero"><br><br><button class="btn" id="ph_b" style="width:100%">Guardar</button>`, () => {
+    $('#ph_t').onchange = () => { $('#ph_g').value = $('#ph_t').value === 'Salario' ? md.sueldo || '' : ''; };
+    $('#ph_b').onclick = () => env($('#ph_b'), 'perHaber', { usuario: md.U, mes: $('#ph_m').value, tipo: $('#ph_t').value, monto: $('#ph_g').value, concepto: $('#ph_c').value.trim() || ($('#ph_t').value + ' de ' + pgMes($('#ph_m').value || hoy()).split(' ')[0].toLowerCase()) }, 'Guardado');
+  });
+  $('#pg_p').onclick = () => modal(`<h3>Registrar pago · ${esc(md.U)}</h3><p class="mu">Solo para efectivo, cheque u otro banco. Las transferencias de Itaú entran solas.</p>
+    <div class="g2"><div><label>Tipo</label><select id="pp_t">${op(['Adelanto', 'Salario', 'Aguinaldo', 'Extra'], 'Adelanto')}</select></div><div><label>Monto</label><input id="pp_g" type="number" inputmode="numeric"></div></div>
+    <div class="g2"><div><label>Fecha</label><input id="pp_f" type="date" value="${hoy()}"></div><div><label>Mes al que corresponde</label><input id="pp_m" type="month" value="${hoy().slice(0, 7)}"></div></div>
+    <div class="g2"><div><label>Medio</label><select id="pp_e">${op(['efectivo', 'cheque', 'transferencia'], 'efectivo')}</select></div><div><label>N° de comprobante</label><input id="pp_o"></div></div>
+    <label>Concepto</label><input id="pp_c"><br><br><button class="btn" id="pp_b" style="width:100%">Guardar pago</button>`, () => {
+    $('#pp_b').onclick = () => env($('#pp_b'), 'perPago', { usuario: md.U, tipo: $('#pp_t').value, monto: $('#pp_g').value, fecha: $('#pp_f').value, mes: $('#pp_m').value, medio: $('#pp_e').value, op: $('#pp_o').value.trim(), concepto: $('#pp_c').value.trim() }, 'Pago guardado');
+  });
+  document.querySelectorAll('[data-pghb]').forEach(b => b.onclick = () => modal('<h3>¿Borrar este concepto?</h3><p class="mu">Cambia el saldo del mes.</p><br><button class="btn d" id="px_b" style="width:100%">Borrar</button>', () => { $('#px_b').onclick = () => env($('#px_b'), 'perBorrar', { de: 'haber', id: b.dataset.pghb }, 'Borrado'); }));
+  const todos = md.M.flatMap(m => m.d.concat(m.e));
+  document.querySelectorAll('[data-pged]').forEach(b => b.onclick = () => {
+    const g = todos.find(x => x.id === b.dataset.pged);
+    modal(`<h3>${gs(g.monto)} · ${fD(g.fe)}</h3><p class="mu">${esc(g.con)}</p><div class="g2"><div><label>Tipo</label><select id="pe_t">${op(['Adelanto', 'Salario', 'Aguinaldo', 'Extra'], g.tipo)}</select></div><div><label>Mes al que corresponde</label><input id="pe_m" type="month" value="${esc(g.mes)}"></div></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="pe_x" style="width:auto" ${g.exc ? 'checked' : ''}> No contar este pago</label><br><button class="btn" id="pe_b" style="width:100%">Guardar</button>${g.src === 'manual' ? '<button class="btn d" id="pe_d" style="width:100%;margin-top:8px">Borrar</button>' : ''}`, () => {
+      $('#pe_b').onclick = () => env($('#pe_b'), 'perEditar', { id: g.id, tipo: $('#pe_t').value, mes: $('#pe_m').value, excluida: $('#pe_x').checked }, 'Guardado');
+      if ($('#pe_d')) $('#pe_d').onclick = () => env($('#pe_d'), 'perBorrar', { de: 'pago', id: g.id }, 'Borrado');
+    });
+  });
 };
 // ─── Ingresos Banco (solo Dany) ───
 V.banco = () => {

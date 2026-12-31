@@ -17,7 +17,7 @@ const LOG_SAL_H = ['ID factura', 'Factura', 'Cliente', 'Fecha', 'Hora', 'Tipo', 
 const LOG_EST_H = ['ID factura', 'Estado', 'Por', 'Fecha', 'Comentario'];
 const COMPRAS_G_H = ['ID pedido', 'Pedido', 'Proveedor', 'Estado', 'Por', 'Fecha', 'Comentario'];
 const CONTEOS_B_H = ['ID', 'Fecha', 'Hora', 'Ubicación', 'Contado por', 'Estado', 'Items', 'Validado por', 'Fecha validación'];
-const VERSION_DATOS = '19'; // al subirla, migrar_() agrega las pestañas y columnas nuevas
+const VERSION_DATOS = '20'; // al subirla, migrar_() agrega las pestañas y columnas nuevas
 const CHAPA_IDS = [36, 147, 148, 154];
 // códigos duplicados de Odoo que la app une en uno (igual que ALIAS en index.html)
 const ALIAS_ = { 34: 33, 152: 69, 151: 103, 140: 138, 113: 141, 123: 141 };
@@ -53,6 +53,7 @@ function migrar_() {
   ensureCols_('MOVIMIENTOS', ['Hora']); ensureCols_('CONTEOS', ['Hora']); ensureCols_('CHAPAS_TANDAS', ['Odoo']);
   ensureTab_('LOG_SALIDAS', LOG_SAL_H); ensureTab_('LOG_ESTADOS', LOG_EST_H); ensureTab_('COMPRAS_GESTION', COMPRAS_G_H); ensureTab_('CONTEOS_BORRADOR', CONTEOS_B_H);
   ensureTab_('RECEPCIONES', RECEP_H); ensureTab_('TAREAS', TAREAS_H);
+  ensureTab_('PERSONAL', PERSONAL_H); ensureTab_('PER_HABERES', PER_HAB_H); ensureTab_('PER_PAGOS', PER_PAG_H);
   props_().setProperty('DATOS_V', VERSION_DATOS);
 }
 function uid_(p) { return p + '-' + Utilities.getUuid().slice(0, 8); }
@@ -255,7 +256,8 @@ const ACTIONS = {
       d.COMISIONES = { h: c.h, r: c.r.filter(r => u.admin || String(r[iv]).toLowerCase() === u.u.toLowerCase()) };
     } catch (e) { d.COMISIONES = { h: [], r: [] }; }
     // Comisiones por vendedor (COM_*): cada uno ve solo lo suyo; el admin ve todo
-    ['COM_VENDEDORES', 'COM_FACTURAS', 'COM_LINEAS', 'COM_RENDIR'].forEach(n => {
+    // Sueldos y pagos del personal (PERSONAL, PER_*): misma regla
+    ['COM_VENDEDORES', 'COM_FACTURAS', 'COM_LINEAS', 'COM_RENDIR', 'PERSONAL', 'PER_HABERES', 'PER_PAGOS'].forEach(n => {
       try { const t = table_(n); const iu = ci_(t.h, 'Usuario'); d[n] = { h: t.h, r: t.r.filter(r => u.admin || String(r[iu]).toLowerCase() === u.u.toLowerCase()) }; }
       catch (e) { d[n] = { h: [], r: [] }; }
     });
@@ -372,6 +374,7 @@ const ACTIONS = {
     const n = ingestaBanco_(b.items || []);
     props_().setProperty('BANCO_ULTIMO', ahora_());
     const c = conciliar_();
+    try { syncPersonal_(); } catch (e) { logSync_('Banco', 'PER_PAGOS', 0, 'ERROR: ' + e.message); }
     return { nuevos: n, conciliados: c };
   },
   // Movimiento cargado a mano (efectivo, otro banco…), solo admin
@@ -689,6 +692,42 @@ const ACTIONS = {
     const t = table_('COM_RENDIR'); const i = t.r.findIndex(r => r[0] === b.id); if (i < 0) throw new Error('No existe');
     if (t.r[i][ci_(t.h, 'Origen')] !== 'manual') throw new Error('Solo se borran cargas manuales; las del banco se excluyen');
     sh_('COM_RENDIR').deleteRow(i + 2);
+    return true;
+  },
+  // ── Sueldos y pagos del personal (solo admin carga; cada uno ve lo suyo) ──
+  perHaber: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const monto = Math.round(num_(b.monto));
+    if (!persona_(b.usuario) || !/^\d{4}-\d{2}$/.test(b.mes || '') || !(monto > 0)) throw new Error('Completá la persona, el mes y un monto mayor a cero');
+    if (PER_TIPOS_HAB.indexOf(b.tipo) < 0) throw new Error('Tipo inválido');
+    if (b.tipo === 'Salario' && table_('PER_HABERES').r.some(r => r[1] === b.usuario && String(r[2]).slice(0, 7) === b.mes && r[3] === 'Salario')) throw new Error('El salario de ese mes ya está cargado');
+    append_('PER_HABERES', [[uid_('PH'), b.usuario, "'" + b.mes, b.tipo, b.concepto || b.tipo, monto, u.u, hoy_(), b.com || '']]);
+    return true;
+  },
+  perPago: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const monto = Math.round(num_(b.monto));
+    if (!persona_(b.usuario) || !b.fecha || !/^\d{4}-\d{2}$/.test(b.mes || '') || !(monto > 0)) throw new Error('Completá la persona, la fecha, el mes y un monto mayor a cero');
+    if (PER_TIPOS_PAG.indexOf(b.tipo) < 0) throw new Error('Tipo inválido');
+    if (b.op && table_('PER_PAGOS').r.some(r => String(r[4]) === String(b.op))) throw new Error('Esa operación ya está en la lista');
+    append_('PER_PAGOS', [[uid_('PP'), b.usuario, b.fecha, '', b.op || '', b.tipo, b.concepto || b.tipo, monto, "'" + b.mes, b.medio || '', 'manual', '', u.u, b.com || '']]);
+    return true;
+  },
+  // Corrige tipo, mes o "no contar" de un pago
+  perEditar: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    if (PER_TIPOS_PAG.indexOf(b.tipo) < 0 || !/^\d{4}-\d{2}$/.test(b.mes || '')) throw new Error('Revisá el tipo y el mes');
+    const t = table_('PER_PAGOS'); const i = t.r.findIndex(r => r[0] === b.id); if (i < 0) throw new Error('No existe');
+    const s = sh_('PER_PAGOS');
+    s.getRange(i + 2, 6).setValue(b.tipo); s.getRange(i + 2, 9).setValue("'" + b.mes); s.getRange(i + 2, 12).setValue(b.excluida ? 'SI' : '');
+    return true;
+  },
+  perBorrar: function (b, u) {
+    if (!u.admin) throw new Error('Solo el administrador');
+    const tab = b.de === 'haber' ? 'PER_HABERES' : 'PER_PAGOS';
+    const t = table_(tab); const i = t.r.findIndex(r => r[0] === b.id); if (i < 0) throw new Error('No existe');
+    if (tab === 'PER_PAGOS' && t.r[i][10] !== 'manual') throw new Error('Solo se borran cargas manuales; las del banco se marcan "no contar"');
+    sh_(tab).deleteRow(i + 2);
     return true;
   },
   // Comentario suelto en cualquier módulo (clientes, proveedores, importaciones, compras, chapas…)
@@ -1352,6 +1391,55 @@ function syncComisiones_() {
     if (n) logSync_('Banco', 'COM_RENDIR', n, 'ok');
   } catch (e) { logSync_('Banco', 'COM_RENDIR', 0, 'ERROR: ' + e.message); }
   return F.length;
+}
+
+// ═════════════════════════ SUELDOS Y PAGOS DEL PERSONAL ═════════════════════════
+// PERSONAL: una fila por persona (usuario de la app, cómo aparece en el banco, sueldo, desde cuándo se controla).
+// PER_HABERES: lo que gana cada mes. PER_PAGOS: lo que se le pagó (las transferencias de Itaú entran solas).
+// "Extra" (empaques, viajes, reintegros) se muestra pero no se descuenta del sueldo.
+const PERSONAL_H = ['Usuario', 'Nombre', 'Nombres en banco', 'Sueldo mensual', 'Desde'];
+const PER_HAB_H = ['ID', 'Usuario', 'Mes', 'Tipo', 'Concepto', 'Monto', 'Cargado por', 'Fecha', 'Comentario'];
+const PER_PAG_H = ['ID', 'Usuario', 'Fecha', 'Hora', 'Operación', 'Tipo', 'Concepto', 'Monto', 'Mes', 'Medio', 'Origen', 'Excluida', 'Registrado por', 'Comentario'];
+const PER_TIPOS_HAB = ['Salario', 'Aguinaldo', 'Otro'];
+const PER_TIPOS_PAG = ['Adelanto', 'Salario', 'Aguinaldo', 'Extra'];
+const PER_MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+function persona_(u) { return !!u && table_('PERSONAL').r.some(r => r[0] === u); }
+function perTipo_(con) {
+  const c = normN_(con);
+  if (/AGUINALDO/.test(c)) return 'Aguinaldo';
+  if (/ADELANTO|ANTICIPO/.test(c)) return 'Adelanto';
+  if (/SALARIO|SUELDO|QUINCENA|LIQUIDACION|\bTOTAL\b|^SALDO/.test(c)) return 'Salario';
+  return 'Extra';
+}
+// mes al que corresponde: el que nombra el concepto; si no, un pago de salario de los primeros 7 días es del mes anterior
+function perMes_(fecha, con, tipo) {
+  const y = Number(fecha.slice(0, 4)), m = Number(fecha.slice(5, 7)), d = Number(fecha.slice(8, 10));
+  const c = ' ' + normN_(con) + ' '; const k = PER_MESES.findIndex(x => c.indexOf(' ' + x + ' ') >= 0);
+  let n = y * 12 + m - 1;
+  if (k >= 0) n = [y - 1, y, y + 1].map(a => a * 12 + k).sort((a, b) => Math.abs(a - n) - Math.abs(b - n))[0];
+  else if (tipo === 'Salario' && d <= 7) n--;
+  return Math.floor(n / 12) + '-' + ('0' + (n % 12 + 1)).slice(-2);
+}
+function syncPersonal_() {
+  let P; try { P = table_('PERSONAL'); } catch (e) { return 0; }
+  const per = P.r.filter(r => r[0] && r[2] && r[4]); if (!per.length) return 0;
+  const B = table_('BANCO'); const bF = ci_(B.h, 'Fecha'), bH = ci_(B.h, 'Hora'), bT = ci_(B.h, 'Tipo'), bM = ci_(B.h, 'Monto'), bC = ci_(B.h, 'Contraparte'), bK = ci_(B.h, 'Concepto'), bO = ci_(B.h, 'Comprobante');
+  const ya = {}; table_('PER_PAGOS').r.forEach(r => { if (r[4]) ya[String(r[4])] = 1; });
+  const rows = [];
+  per.forEach(p => {
+    const desde = String(p[4]).slice(0, 10); const nombres = String(p[2]).split(/[;,]/).map(normN_).filter(Boolean);
+    B.r.forEach(r => {
+      const fe = String(r[bF]).slice(0, 10), op = String(r[bO] || ''); if (r[bT] !== 'Egreso' || fe < desde || !op || ya[op]) return;
+      const cp = ' ' + normN_(r[bC]) + ' ', con = String(r[bK] || '');
+      if (/a\s*rendir/i.test(con) || !nombres.some(x => x.split(' ').every(w => cp.indexOf(' ' + w + ' ') >= 0))) return;
+      ya[op] = 1; const tipo = perTipo_(con);
+      rows.push([uid_('PP'), p[0], fe, "'" + String(r[bH] || ''), op, tipo, con, num_(r[bM]), "'" + perMes_(fe, con, tipo), 'transferencia', 'banco', '', 'Agente 001 (banco)', '']);
+    });
+  });
+  rows.sort((a, b) => String(a[2] + a[3]).localeCompare(b[2] + b[3]));
+  append_('PER_PAGOS', rows);
+  if (rows.length) logSync_('Banco', 'PER_PAGOS', rows.length, 'ok');
+  return rows.length;
 }
 
 // Miniaturas de productos (Odoo image_small) en la pestaña IMAGENES — una vez por día
